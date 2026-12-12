@@ -19,7 +19,9 @@ class BondedPatternTester(LiteXModule):
     PACKET_BYTES = 64
     PACKET_BEATS = PACKET_BYTES // 4
 
-    def __init__(self, session_active, local_peer_id, remote_peer_id):
+    def __init__(self, session_active, local_peer_id, remote_peer_id, gap_cycles=0):
+        # gap_cycles: idle cycles after each packet, to keep the offered load
+        # below what the receiver can drain (the PHY RX cannot be stalled).
         self.tx = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
@@ -42,7 +44,8 @@ class BondedPatternTester(LiteXModule):
         rx_index = Mux(self.rx.sop, 0, rx_byte_index)
         rx_expected = (rx_packet_count * 13 + remote_peer_id + rx_index)[:8]
 
-        tx_enabled = session_active & (startup_delay == 1023)
+        gap = Signal(max=max(gap_cycles, 1) + 1)
+        tx_enabled = session_active & (startup_delay == 1023) & (gap == 0)
         self.comb += [
             self.tx.valid.eq(tx_enabled),
             self.tx.data.eq(Cat(*tx_bytes)),
@@ -55,6 +58,7 @@ class BondedPatternTester(LiteXModule):
         self.sync += [
             If(~session_active,
                 startup_delay.eq(0),
+                gap.eq(0),
                 tx_word_index.eq(0),
                 tx_packet_count.eq(0),
                 self.tx_packets.eq(0),
@@ -65,8 +69,12 @@ class BondedPatternTester(LiteXModule):
                 If(startup_delay < 1023,
                     startup_delay.eq(startup_delay + 1)
                 ),
+                If(gap != 0,
+                    gap.eq(gap - 1)
+                ),
                 If(self.tx.valid & self.tx.ready,
                     If(tx_word_index == (self.PACKET_BEATS - 1),
+                        gap.eq(gap_cycles),
                         tx_word_index.eq(0),
                         tx_packet_count.eq(tx_packet_count + 1),
                         self.tx_packets.eq(self.tx_packets + 1),

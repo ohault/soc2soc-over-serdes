@@ -32,7 +32,8 @@ class BondedAcornSoC(SoC2SoC):
         session_id=1,
         max_payload=4096,
         sfp_polarities=SFP_POLARITIES,
-        rx_fifo_depth=16,
+        rx_fifo_depth=64,
+        tester_gap=112,
         **kwargs,
     ):
         if not (64 <= max_payload <= 4096):
@@ -87,6 +88,7 @@ class BondedAcornSoC(SoC2SoC):
             session_active=self.bonded.session_active,
             local_peer_id=peer_id,
             remote_peer_id=expected_peer_id,
+            gap_cycles=tester_gap,
         )
         self.comb += self.tester.tx.connect(self.bonded.sink)
         self.comb += self.bonded.source.connect(self.tester.rx)
@@ -130,7 +132,8 @@ def main():
     parser.add_target_argument("--expected-peer-id", default=2, type=lambda x: int(x, 0), help="Expected remote peer ID.")
     parser.add_target_argument("--session-id", default=1, type=lambda x: int(x, 0), help="Common non-zero cold-boot session seed.")
     parser.add_target_argument("--max-payload", default=4096, type=int, help="Maximum packet payload in bytes.")
-    parser.add_target_argument("--rx-fifo-depth", default=16, type=int, help="Per-lane PHY RX word FIFO depth.")
+    parser.add_target_argument("--rx-fifo-depth", default=64, type=int, help="Per-lane PHY RX word FIFO depth (the GTP RX cannot be stalled: 16 overflows while a lane handles a CONTROL frame under traffic).")
+    parser.add_target_argument("--tester-gap", default=112, type=int, help="Idle cycles after each 64-byte test packet (112: ~50 MB/s per direction; 0: back to back, which overflows the byte-wide bonded RX path).")
     for lane in (0, 1):
         tx, rx = SFP_POLARITIES[lane]
         parser.add_target_argument(f"--sfp{lane}-tx-polarity", default=tx, type=int, choices=[0, 1])
@@ -162,6 +165,7 @@ def main():
         max_payload=args.max_payload,
         sfp_polarities=polarities,
         rx_fifo_depth=args.rx_fifo_depth,
+        tester_gap=args.tester_gap,
         **parser.soc_argdict,
     )
 
