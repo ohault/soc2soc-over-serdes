@@ -63,11 +63,11 @@ throttled to one packet per 128 bonding cycles (`--tester-gap=112`).
   datapath, or a TX rate limit derived from the receiver's drain rate, is needed for full rate.
 - The 64-word PHY RX FIFO is sized from measurement, not from a worst-case analysis of the
   stalls of the per-lane RX path.
-- GTP initialization after a SoC reset is not always complete: in 1 of 10 one-sided resets (below),
-  a GTP channel reported `tx_ready` with its TX user clock stopped, and after restarting its TX init
-  the peer's receiver locked at half rate with `rx_ready` set. Restarting RX init (`rx_enable` 0 -> 1)
-  on all four channels recovered the link. The bonded wrapper has no watchdog that restarts a
-  channel's TX/RX init when its clock stops or its lane stays unqualified.
+- One-sided resets: 17 consecutive recoveries, then one reset left a loop in which A faulted on RX
+  frame errors shortly after every new session (sessions up ~1% of the time on A, 40% on B, no
+  packets checked). An RX restart of A did not clear it; a SoC reset of A did. The state is in A's
+  bonding-clock logic and was not reproduced in simulation (120 randomized one-sided resets pass);
+  locating it needs the individual error sources exported for debug, or a logic-analyzer capture.
 - Bitstreams loaded with `openFPGALoader` directly (no SoC regeneration), using the CSR maps
   written at build time.
 
@@ -90,3 +90,27 @@ Hardware, images built with these fixes (A: WNS +0.144 ns, B: WNS +0.646 ns), al
 and B during traffic: 9 of 10 recovered, each in ~0.3 s, with ~0.8 M packets/s each way again
 within the following 1.5 s (which spans a keepalive). The 10th (a reset of B) failed in the GTP
 layer, see the limitation above.
+
+#### GTP init watchdog and handshake confirmation (same day, later images)
+
+- **GTP init watchdog** (`soc2soc/bonded_acorn.py`): a GTP channel can come out of initialization
+  with `tx_ready` set and its TX user clock stopped, or with `rx_ready` set and its receiver locked
+  at the wrong rate (seen in 1 of 10 resets above; restarting RX init on all four channels
+  recovered it). Per lane, the wrapper now restarts TX init if the TX user clock does not toggle
+  for 100 us, and RX init if the lane has not qualified 10 ms after `rx_ready`. Restart counts are
+  in `bond_gtp_restarts`. On hardware it restarted a stopped SFP0 TX clock on B after a reset,
+  and that session came back in the usual 0.32 s.
+- **Lost READY** (`rtl/tb_bonded_gtp_lost_ready.sv`): after a reset, B missed A's READY on one
+  lane while A completed the handshake and sent DATA. B, not established, dropped it (and A lost
+  that credit), and rejected A's later frames as out of sequence: A sends no HELLO once established,
+  so B never re-anchored. Fixed by:
+  - relaxed lane receivers while the local session is not active: any intact frame of the current
+    session re-anchors the lane's sequence, and no frame error is latched
+    (`rtl/bonded_control_frame_rx.sv`, `rtl/bonded_wire_rx_lane.sv`, `rtl/bonded_two_lane_rx.sv`);
+  - peer confirmation: once established, each side sends a CREDIT, repeated every
+    `HELLO_RETRY_CYCLES` until it receives a CREDIT or PING from the peer. A side's RX datapath
+    opens when it is established, but application DATA waits for the peer's confirmation
+    (`rtl/bonded_control_manager.sv`, `rtl/bonded_two_lane_node.sv`).
+- Hardware with these images (A: WNS +0.195 ns, B: WNS +0.176 ns), alternate one-sided resets
+  during traffic: 17 consecutive recoveries (previous images: 12), then the loop described in the
+  limitations above.
