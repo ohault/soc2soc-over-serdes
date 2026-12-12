@@ -37,6 +37,9 @@ module bonded_control_frame_rx #(
     wire [63:0] frame_session_id = {frame_mem[8],frame_mem[9],frame_mem[10],frame_mem[11],
                                    frame_mem[12],frame_mem[13],frame_mem[14],frame_mem[15]};
     reg [5:0] body_length;
+    // Set once this lane has accepted a frame since its last reset. Until
+    // then the receiver is not synchronized on the peer's frame sequence.
+    reg synced;
     integer i;
 
     function [15:0] crc16_byte(input [15:0] ci,input [7:0] d);
@@ -72,7 +75,7 @@ module bonded_control_frame_rx #(
             ctrl_body<=0;ctrl_body_length<=0;
             received_frame_sequence<=0;received_lane_id<=0;received_session_id<=0;
             expected_frame_sequence<=0;frame_valid_pulse<=0;new_session_hello_pulse<=0;
-            frame_error<=0;
+            frame_error<=0;synced<=1'b0;
         end else begin
             frame_valid_pulse<=0;new_session_hello_pulse<=0;
             if(in_valid && in_ready) begin
@@ -124,9 +127,16 @@ module bonded_control_frame_rx #(
                             ({frame_mem[16],frame_mem[17],frame_mem[18],frame_mem[19]}!=expected_frame_sequence_override ||
                              expected_frame_sequence_override==32'hffffffff) &&
                             !(frame_mem[24]==8'h01 &&
-                              {frame_mem[16],frame_mem[17],frame_mem[18],frame_mem[19]}==0 &&
                               expected_frame_sequence_override!=32'hffffffff)) begin
-                    frame_error<=1;state<=ST_IDLE;rx_count<=0;
+                    // A HELLO of the current session is accepted whatever its
+                    // frame sequence and re-anchors this lane's sequence (below):
+                    // HELLO is resent until the session is established, so a
+                    // receiver that came up after the peer's first frames must
+                    // be able to synchronize on a later one. Before that first
+                    // HELLO, an out-of-sequence frame (e.g. a READY whose HELLO
+                    // was lost) is dropped silently: the peer resends both.
+                    if(synced) frame_error<=1;
+                    state<=ST_IDLE;rx_count<=0;
                 end else begin
                     ctrl_body<=0;
                     for(i=0;i<26;i=i+1)
@@ -140,10 +150,10 @@ module bonded_control_frame_rx #(
                     if(frame_mem[24]==8'h01 &&
                        ((frame_session_id>expected_session_id) ||
                         (frame_session_id==expected_session_id &&
-                         {frame_mem[16],frame_mem[17],frame_mem[18],frame_mem[19]}==0 &&
-                         expected_frame_sequence_override!=0)))
+                         {frame_mem[16],frame_mem[17],frame_mem[18],frame_mem[19]}!=expected_frame_sequence_override)))
                         new_session_hello_pulse<=1'b1;
                     frame_valid_pulse<=1'b1;
+                    synced<=1'b1;
                     state<=ST_OUTPUT;
                 end
             end
