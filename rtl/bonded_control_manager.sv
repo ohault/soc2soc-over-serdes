@@ -251,7 +251,7 @@ module bonded_control_manager #(
                     remote_byte_limit<=rx_hello_bytes;
                     remote_packet_limit<=rx_hello_packets;
                     last_advertised_bytes<=0;last_advertised_packets<=0;
-                    pong_pending<=0;pong_queued<=0;
+                    pong_pending<=0;pong_queued<=0;pong_nonce<=0;
                     ping_pending<=0;ping_queued<=0;ping_age<=0;
                     ping_interval_age<=0;next_ping_nonce<=1;ping_sent_nonce<=0;
                     restart_pending<=0;restart_age<=0;
@@ -304,10 +304,15 @@ module bonded_control_manager #(
                     end
                     8'h04: begin
                         if(ctrl_rx_body_length!=5) begin fault<=1;session_established<=0; end
-                        else begin pong_pending<=1;pong_nonce<=rx_nonce; end
+                        // Control messages may arrive once per lane: a PING
+                        // whose nonce was already received is a duplicate.
+                        else if(rx_nonce!=pong_nonce) begin pong_pending<=1;pong_nonce<=rx_nonce; end
                     end
                     8'h05: begin
-                        if(ctrl_rx_body_length!=5 || !ping_pending || rx_nonce!=ping_sent_nonce) begin
+                        if(ctrl_rx_body_length==5 && !ping_pending && rx_nonce==ping_sent_nonce &&
+                           ping_sent_nonce!=0) begin
+                            // Duplicate PONG (one per lane) for the PING just answered.
+                        end else if(ctrl_rx_body_length!=5 || !ping_pending || rx_nonce!=ping_sent_nonce) begin
                             fault<=1;session_established<=0;
                         end else begin ping_pending<=0;ping_age<=0;ping_interval_age<=0; end
                     end
@@ -337,7 +342,7 @@ module bonded_control_manager #(
                     hello_sent<=0;ready_sent<=0;ready_queued<=0;tx_pending<=0;
                     remote_byte_limit<=0;remote_packet_limit<=0;
                     last_advertised_bytes<=0;last_advertised_packets<=0;
-                    pong_pending<=0;pong_queued<=0;
+                    pong_pending<=0;pong_queued<=0;pong_nonce<=0;
                     ping_pending<=0;ping_queued<=0;ping_age<=0;
                     ping_interval_age<=0;next_ping_nonce<=1;ping_sent_nonce<=0;
                     restart_pending<=0;restart_age<=0;
