@@ -192,6 +192,16 @@ module bonded_control_manager #(
                 pong_pending<=0;pong_queued<=0;
                 restart_pending<=1;
                 restart_age<=0;
+                // The higher peer adopts the lower peer's next epoch. A lane
+                // loss resets the RX lanes, so no frame sent before it can
+                // still arrive: forget the epoch, so that any HELLO from the
+                // expected peer is newer. This includes a lower peer that
+                // rebooted and restarted from its initial session ID, which
+                // would otherwise never exceed the remembered epoch.
+                if(LOCAL_PEER_ID>EXPECTED_PEER_ID) begin
+                    active_session_id<=0;
+                    highest_peer_session_id<=0;
+                end
             end
 
             // Until the session is established, resend HELLO (then READY,

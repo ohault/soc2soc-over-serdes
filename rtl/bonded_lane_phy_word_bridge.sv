@@ -139,11 +139,16 @@ module bonded_lane_phy_word_bridge #(
             rx_drop_until_sop<=1'b0;
     end
 
-    // Fault indications are sticky until the physical RX reset. They therefore
-    // remain asserted long enough for the bonding-clock control manager to
-    // sample them, even though the decoder is flushed on session drop.
+    // Fault indications latch only while the session is active, and then stay
+    // asserted until the session drops (or the physical reset), long enough for
+    // the bonding-clock control manager to sample them; the node acts on them
+    // only during a session. Outside a session they are cleared: while the peer
+    // reboots, its PHY can send decodable but unframed words, and faults latched
+    // then would otherwise drop the next session as soon as it became active.
     always @(posedge tx_clk or negedge tx_rst_n) begin
         if(!tx_rst_n)
+            tx_error<=1'b0;
+        else if(!tx_active_sync[1])
             tx_error<=1'b0;
         else if(tx_packer_error || tx_symbol_error)
             tx_error<=1'b1;
@@ -151,6 +156,10 @@ module bonded_lane_phy_word_bridge #(
 
     always @(posedge rx_clk or negedge rx_rst_n) begin
         if(!rx_rst_n) begin
+            rx_overflow<=1'b0;
+            rx_symbol_error<=1'b0;
+            rx_gearbox_error<=1'b0;
+        end else if(!rx_active_sync[1]) begin
             rx_overflow<=1'b0;
             rx_symbol_error<=1'b0;
             rx_gearbox_error<=1'b0;

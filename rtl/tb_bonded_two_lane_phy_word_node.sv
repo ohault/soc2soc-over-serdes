@@ -76,6 +76,9 @@ module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4);
     wire txerr_a,txerr_b,rxerr_a,rxerr_b;
     wire a0txerr,a1txerr,b0txerr,b1txerr,a0rxerr,a1rxerr,b0rxerr,b1rxerr;
     wire a0tf,a1tf,b0tf,b1tf,a0rf,a1rf,b0rf,b1rf;
+    reg a0rxerr_seen=0,b0rxerr_seen=0;
+    always @(posedge a0rxerr) a0rxerr_seen=1;
+    always @(posedge b0rxerr) b0rxerr_seen=1;
 
     bonded_two_lane_phy_word_node #(
         .DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
@@ -444,15 +447,17 @@ module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4);
             $fatal(1,"post-reset DATA traffic failed A->B=%0d B->A=%0d",got,reverse_got);
 
         // Inject an illegal K28.5 control character in symbol slot 1 at
-        // both receivers. It must be reported as a sticky PHY fault and
-        // invalidate each endpoint's bonded session.
+        // both receivers. It must be reported as a PHY fault and invalidate
+        // each endpoint's bonded session. The fault flag latches while the
+        // session is active and clears once the session has dropped.
+        a0rxerr_seen=0;b0rxerr_seen=0;
         @(negedge a_rx0);inject_a0_bad=1;
         @(negedge b_rx0);inject_b0_bad=1;
         @(posedge a_rx0);@(negedge a_rx0);inject_a0_bad=0;
         @(posedge b_rx0);@(negedge b_rx0);inject_b0_bad=0;
         repeat(8) @(posedge bond_a);
         repeat(8) @(posedge bond_b);
-        if(!a0rxerr || !b0rxerr || active_a || active_b || !fault_a || !fault_b)
+        if(!a0rxerr_seen || !b0rxerr_seen || active_a || active_b || !fault_a || !fault_b)
             $fatal(1,"malformed PHY symbols did not invalidate both bonded sessions");
 
         $display("PASS: full-duplex two-node parallel PHY, both lanes, backpressure and PHY-fault supervision");
