@@ -6,7 +6,8 @@ own its GTP channels whenever that target is selected.
 """
 import os
 
-from migen import Cat
+from migen import Cat, If, Signal
+from migen.genlib.cdc import MultiReg
 
 from litex.build.parser import LiteXArgumentParser
 from litex.soc.integration.builder import Builder
@@ -97,7 +98,17 @@ class BondedAcornSoC(SoC2SoC):
             self.sfp_leds[1].eq(self.bonded.lane_up[1]),
         ]
 
-        self._bond_status = CSRStatus(11, description="Bonded status: session active, control fault, two lane-up bits, packet tester error, two PHY TX errors, two PHY RX errors and two RX lanes not qualified (decoder errors or comma alignment pending).")
+        # The node's PHY fault flags clear once the session has dropped, so that
+        # the lane can carry the next session. Keep them sticky here (until a SoC
+        # reset) so that bond_status still shows which fault dropped a session.
+        phy_errors = Signal(4)
+        phy_errors_sys = Signal(4)
+        phy_errors_seen = Signal(4)
+        self.comb += phy_errors.eq(Cat(self.bonded.phy_tx_error, self.bonded.phy_rx_error))
+        self.specials += MultiReg(phy_errors, phy_errors_sys)
+        self.sync += phy_errors_seen.eq(phy_errors_seen | phy_errors_sys)
+
+        self._bond_status = CSRStatus(11, description="Bonded status: session active, control fault, two lane-up bits, packet tester error, two PHY TX errors and two PHY RX errors (sticky until a SoC reset) and two RX lanes not qualified (decoder errors or comma alignment pending).")
         self._bond_tx_packets = CSRStatus(32, description="Bidirectional test packets transmitted.")
         self._bond_rx_packets = CSRStatus(32, description="Bidirectional test packets received and checked.")
         self.comb += [
@@ -107,10 +118,7 @@ class BondedAcornSoC(SoC2SoC):
                 self.bonded.lane_up[0],
                 self.bonded.lane_up[1],
                 self.tester.error,
-                self.bonded.phy_tx_error[0],
-                self.bonded.phy_tx_error[1],
-                self.bonded.phy_rx_error[0],
-                self.bonded.phy_rx_error[1],
+                phy_errors_seen,
                 self.bonded.gtp_rx_invalid[0],
                 self.bonded.gtp_rx_invalid[1],
             )),
