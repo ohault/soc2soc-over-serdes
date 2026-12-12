@@ -6,6 +6,11 @@ module bonded_control_frame_rx #(
 ) (
     input wire clk,
     input wire rst,
+    // While the local session is not active, frames can be lost (a peer still
+    // qualifying its lanes, a corrupted READY) and the handshake recovers by
+    // retrying: any intact frame of the current session is then accepted and
+    // re-anchors the lane's frame sequence, and errors are not latched.
+    input wire relaxed,
     input wire [63:0] expected_session_id,
     input wire [31:0] expected_frame_sequence_override,
     input wire [7:0] expected_lane_id,
@@ -81,7 +86,7 @@ module bonded_control_frame_rx #(
             if(in_valid && in_ready) begin
                 if(state==ST_IDLE) begin
                     if(!in_sop || in_eop) begin
-                        frame_error<=1;
+                        if(!relaxed) frame_error<=1;
                     end else begin
                         state<=ST_COLLECT;rx_count<=1;frame_mem[0]<=in_data;
                         tail0<=in_data;tail1<=0;tail2<=0;tail3<=0;
@@ -89,12 +94,12 @@ module bonded_control_frame_rx #(
                         frame_crc<=32'hffffffff;
                     end
                 end else if(in_sop) begin
-                    frame_error<=1;state<=ST_COLLECT;rx_count<=1;
+                    if(!relaxed) frame_error<=1;state<=ST_COLLECT;rx_count<=1;
                     frame_mem[0]<=in_data;tail0<=in_data;tail1<=0;tail2<=0;tail3<=0;
                     header_crc<=crc16_byte(16'hffff,in_data);
                     frame_crc<=32'hffffffff;
                 end else if(rx_count>=54) begin
-                    frame_error<=1;state<=ST_IDLE;rx_count<=0;
+                    if(!relaxed) frame_error<=1;state<=ST_IDLE;rx_count<=0;
                 end else begin
                     frame_mem[rx_count]<=in_data;
                     if(rx_count<22) header_crc<=crc16_byte(header_crc,in_data);
@@ -117,7 +122,7 @@ module bonded_control_frame_rx #(
                    rx_count!=(24+frame_mem[21]+4) ||
                    {tail3,tail2,tail1,tail0}!=~frame_crc ||
                    !body_valid(frame_mem[24],frame_mem[21][5:0])) begin
-                    frame_error<=1;state<=ST_IDLE;rx_count<=0;
+                    if(!relaxed) frame_error<=1;state<=ST_IDLE;rx_count<=0;
                 end else if(frame_session_id!=expected_session_id &&
                             !(frame_session_id>expected_session_id && frame_mem[24]==8'h01)) begin
                     // Complete frames from older epochs and non-HELLO frames
@@ -126,7 +131,7 @@ module bonded_control_frame_rx #(
                 end else if(frame_session_id==expected_session_id &&
                             ({frame_mem[16],frame_mem[17],frame_mem[18],frame_mem[19]}!=expected_frame_sequence_override ||
                              expected_frame_sequence_override==32'hffffffff) &&
-                            !(frame_mem[24]==8'h01 &&
+                            !((frame_mem[24]==8'h01 || relaxed) &&
                               expected_frame_sequence_override!=32'hffffffff)) begin
                     // A HELLO of the current session is accepted whatever its
                     // frame sequence and re-anchors this lane's sequence (below):
@@ -135,7 +140,7 @@ module bonded_control_frame_rx #(
                     // be able to synchronize on a later one. Before that first
                     // HELLO, an out-of-sequence frame (e.g. a READY whose HELLO
                     // was lost) is dropped silently: the peer resends both.
-                    if(synced) frame_error<=1;
+                    if(synced && !relaxed) frame_error<=1;
                     state<=ST_IDLE;rx_count<=0;
                 end else begin
                     ctrl_body<=0;
@@ -147,11 +152,10 @@ module bonded_control_frame_rx #(
                     received_lane_id<=frame_mem[5];
                     received_session_id<=frame_session_id;
                     expected_frame_sequence<= {frame_mem[16],frame_mem[17],frame_mem[18],frame_mem[19]}+1'b1;
-                    if(frame_mem[24]==8'h01 &&
-                       ((frame_session_id>expected_session_id) ||
-                        (frame_session_id==expected_session_id &&
-                         {frame_mem[16],frame_mem[17],frame_mem[18],frame_mem[19]}!=expected_frame_sequence_override)))
-                        new_session_hello_pulse<=1'b1;
+                    if((frame_mem[24]==8'h01 && frame_session_id>expected_session_id) ||
+                       ((frame_mem[24]==8'h01 || relaxed) && frame_session_id==expected_session_id &&
+                        {frame_mem[16],frame_mem[17],frame_mem[18],frame_mem[19]}!=expected_frame_sequence_override))
+                        new_session_hello_pulse<=1'b1; // Re-anchors this lane's sequence.
                     frame_valid_pulse<=1'b1;
                     synced<=1'b1;
                     state<=ST_OUTPUT;

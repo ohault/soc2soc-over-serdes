@@ -16,7 +16,7 @@ module tb_bonded_control_frame_loopback;
   .ctrl_valid(ctrl_valid),.ctrl_ready(tx_ready),.ctrl_body(body),.ctrl_body_length(body_len),
   .out_valid(stream_valid),.out_ready(stream_ready),.out_data(stream_data),
   .out_sop(stream_sop),.out_eop(stream_eop),.next_frame_sequence(tx_next),.frame_error(tx_error));
- bonded_control_frame_rx #(.LANE_ID(1)) rx(
+ bonded_control_frame_rx #(.LANE_ID(1)) rx(.relaxed(1'b0),
   .clk(clk),.rst(rst),.expected_session_id(64'h0123456789abcdef),.expected_frame_sequence_override(32'd0),
   .in_valid(stream_valid),.in_ready(stream_ready),.in_data(stream_data),
   .in_sop(stream_sop),.in_eop(stream_eop),

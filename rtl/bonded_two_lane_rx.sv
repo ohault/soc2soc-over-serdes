@@ -15,6 +15,9 @@ module bonded_two_lane_rx #(
     input wire [63:0] expected_session_id,
     input wire session_rx_reset_toggle,
     input wire session_rx_flush_toggle,
+    // Bonding-clock session state: while it is low, the lane receivers accept
+    // and re-anchor on any intact frame and do not latch frame errors.
+    input wire session_active,
 
     input wire lane0_clk, input wire lane0_rst_n,
     input wire lane0_valid, output wire lane0_ready,
@@ -69,6 +72,11 @@ module bonded_two_lane_rx #(
     wire lane1_data_enable = bond_rst_n && lane1_rst_n &&
         (!DYNAMIC_LANE_MAP || lane1_mapping_valid);
     wire lane0_rx_reset_n = control_rst_n && lane0_rst_n;
+    (* async_reg = "true" *) reg [1:0] lane0_active_sync;
+    always @(posedge lane0_clk or negedge lane0_rx_reset_n)
+        if(!lane0_rx_reset_n) lane0_active_sync<=0;
+        else lane0_active_sync<={lane0_active_sync[0],session_active};
+    wire lane0_relaxed = !lane0_active_sync[1];
     (* async_reg = "true" *) reg [1:0] lane0_epoch_sync;
     reg lane0_epoch_seen;
     wire lane0_epoch_pulse = lane0_epoch_sync[1] != lane0_epoch_seen;
@@ -94,6 +102,11 @@ module bonded_two_lane_rx #(
     wire ctrl1_demux_error,ctrl1_frame_error,lane1_data_frame_error,ctrl1_frame_pulse;
     reg [31:0] lane1_expected_wire_sequence;
     wire lane1_rx_reset_n = control_rst_n && lane1_rst_n;
+    (* async_reg = "true" *) reg [1:0] lane1_active_sync;
+    always @(posedge lane1_clk or negedge lane1_rx_reset_n)
+        if(!lane1_rx_reset_n) lane1_active_sync<=0;
+        else lane1_active_sync<={lane1_active_sync[0],session_active};
+    wire lane1_relaxed = !lane1_active_sync[1];
     (* async_reg = "true" *) reg [1:0] lane1_epoch_sync;
     reg lane1_epoch_seen;
     wire lane1_epoch_pulse = lane1_epoch_sync[1] != lane1_epoch_seen;
@@ -126,7 +139,7 @@ module bonded_two_lane_rx #(
     );
 
     bonded_wire_rx_lane #(.LANE_ID(LANE0_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane0_decoder (
-        .clk(lane0_clk), .rst(!bond_rst_n || !lane0_rst_n),
+        .clk(lane0_clk), .rst(!bond_rst_n || !lane0_rst_n), .relaxed(lane0_relaxed),
         .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane0_expected_wire_sequence),
         .expected_lane_id(lane0_expected_lane_id),
         .in_valid(data0_valid), .in_ready(data0_ready), .in_data(data0_data),
@@ -138,7 +151,7 @@ module bonded_two_lane_rx #(
         .frame_error(lane0_data_frame_error), .frame_valid_pulse(rx0_frame_pulse)
     );
     bonded_control_frame_rx #(.LANE_ID(LANE0_ID),.DYNAMIC_LANE_ID(1)) control_decoder0 (
-        .clk(lane0_clk),.rst(lane0_control_reset),.expected_session_id(expected_session_id),
+        .clk(lane0_clk),.rst(lane0_control_reset),.relaxed(lane0_relaxed),.expected_session_id(expected_session_id),
         .expected_frame_sequence_override(lane0_expected_wire_sequence),
         .expected_lane_id(lane0_expected_lane_id),
         .in_valid(ctrl0_stream_valid),.in_ready(ctrl0_stream_ready),.in_data(ctrl0_stream_data),
@@ -153,7 +166,7 @@ module bonded_two_lane_rx #(
     );
 
     bonded_wire_rx_lane #(.LANE_ID(LANE1_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane1_decoder (
-        .clk(lane1_clk), .rst(!bond_rst_n || !lane1_rst_n),
+        .clk(lane1_clk), .rst(!bond_rst_n || !lane1_rst_n), .relaxed(lane1_relaxed),
         .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane1_expected_wire_sequence),
         .expected_lane_id(lane1_expected_lane_id),
         .in_valid(data1_valid), .in_ready(data1_ready), .in_data(data1_data),
@@ -165,7 +178,7 @@ module bonded_two_lane_rx #(
         .frame_error(lane1_data_frame_error), .frame_valid_pulse(rx1_frame_pulse)
     );
     bonded_control_frame_rx #(.LANE_ID(LANE1_ID),.DYNAMIC_LANE_ID(1)) control_decoder1 (
-        .clk(lane1_clk),.rst(lane1_control_reset),.expected_session_id(expected_session_id),
+        .clk(lane1_clk),.rst(lane1_control_reset),.relaxed(lane1_relaxed),.expected_session_id(expected_session_id),
         .expected_frame_sequence_override(lane1_expected_wire_sequence),
         .expected_lane_id(lane1_expected_lane_id),
         .in_valid(ctrl1_stream_valid),.in_ready(ctrl1_stream_ready),.in_data(ctrl1_stream_data),

@@ -131,7 +131,13 @@ module bonded_two_lane_node #(
     wire [5:0] ctrl_tx_length,ctrl_rx_length;
     wire [63:0] local_byte_limit,remote_byte_limit;
     wire [31:0] local_packet_limit,remote_packet_limit;
-    wire session_established;
+    wire session_established,peer_confirmed;
+    // The RX datapath opens when this side is established. Application DATA
+    // is held until the peer has confirmed that it is established too (its
+    // RX is then open): a peer that missed a READY would drop the DATA and
+    // the credit it consumes.
+    wire endpoint_tx_ready;
+    assign tx_ready = endpoint_tx_ready && peer_confirmed;
     wire [63:0] active_session_id,ctrl_rx_session_id;
     wire session_changed,session_initiated;
     reg session_rx_reset_toggle;
@@ -196,7 +202,7 @@ module bonded_two_lane_node #(
         .remote_byte_limit(remote_byte_limit),.remote_packet_limit(remote_packet_limit),
         .session_established(session_established),.fault(control_fault),
         .active_session_id(active_session_id),.session_changed(session_changed),
-        .session_initiated(session_initiated)
+        .session_initiated(session_initiated),.peer_confirmed(peer_confirmed)
     );
 
     bonded_two_lane_endpoint #(
@@ -218,7 +224,7 @@ module bonded_two_lane_node #(
         .ctrl_rx_valid(ctrl_rx_valid),.ctrl_rx_ready(ctrl_rx_ready),
         .ctrl_rx_body(ctrl_rx_body),.ctrl_rx_body_length(ctrl_rx_length),
         .ctrl_rx_session_id(ctrl_rx_session_id),.ctrl_rx_lane(ctrl_rx_lane),
-        .tx_valid(tx_valid),.tx_ready(tx_ready),.tx_data(tx_data),.tx_keep(tx_keep),
+        .tx_valid(tx_valid && peer_confirmed),.tx_ready(endpoint_tx_ready),.tx_data(tx_data),.tx_keep(tx_keep),
         .tx_sop(tx_sop),.tx_eop(tx_eop),
         .rx_valid(rx_valid),.rx_ready(rx_ready),.rx_data(rx_data),
         .rx_sop(rx_sop),.rx_eop(rx_eop),.rx_packet_sequence(rx_packet_sequence),

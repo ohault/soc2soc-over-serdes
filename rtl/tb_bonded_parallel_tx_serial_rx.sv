@@ -50,7 +50,7 @@ module tb_bonded_parallel_tx_serial_rx;
     assign byte_sop=word_sop && byte_index==0;
     assign byte_eop=word_eop && byte_index+1'b1==valid_count;
 
-    bonded_wire_rx_lane #(.LANE_ID(1)) rx (
+    bonded_wire_rx_lane #(.LANE_ID(1)) rx (.relaxed(1'b0),
         .clk(clk),.rst(rst),.expected_session_id(64'h0102030405060708),
         .expected_frame_sequence_override(32'd0),.expected_lane_id(8'd1),
         .in_valid(byte_valid),.in_ready(byte_ready),.in_data(byte_data),

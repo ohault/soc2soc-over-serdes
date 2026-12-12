@@ -7,6 +7,10 @@ module bonded_wire_rx_lane #(
     parameter integer DYNAMIC_LANE_ID = 0
 ) (
     input wire clk, input wire rst,
+    // While the local session is not active (handshake in progress), frames
+    // can legitimately be lost or arrive ahead of the local handshake: drop
+    // bad frames without latching a frame error.
+    input wire relaxed,
     input wire [63:0] expected_session_id,
     input wire [31:0] expected_frame_sequence_override,
     input wire [7:0] expected_lane_id,
@@ -103,7 +107,7 @@ module bonded_wire_rx_lane #(
             if(in_valid && in_ready) begin
                 if(state==ST_IDLE) begin
                     if(!in_sop || in_eop || expected_session_id==0) begin
-                        frame_error<=1;
+                        if(!relaxed) frame_error<=1;
                     end else begin
                         state<=ST_COLLECT; rx_count<=1;
                         frame_mem[0]<=in_data;
@@ -116,14 +120,14 @@ module bonded_wire_rx_lane #(
                     if(in_sop) begin
                         // A fresh SOP is an explicit resynchronization point:
                         // discard the truncated frame and start collecting anew.
-                        frame_error<=1; state<=ST_COLLECT; rx_count<=1;
+                        if(!relaxed) frame_error<=1; state<=ST_COLLECT; rx_count<=1;
                         frame_mem[0]<=in_data;
                         tail0<=in_data; tail1<=0; tail2<=0; tail3<=0;
                         header_crc<=crc16_byte(16'hffff,in_data);
                         frame_crc<=32'hffffffff;
                         active_session<=expected_session_id;
                     end else if(rx_count>=MAX_FRAME) begin
-                        frame_error<=1; state<=ST_IDLE; rx_count<=0;
+                        if(!relaxed) frame_error<=1; state<=ST_IDLE; rx_count<=0;
                     end else begin
                         if(rx_count<HEADER_BYTES)
                             frame_mem[rx_count]<=in_data;
@@ -149,7 +153,7 @@ module bonded_wire_rx_lane #(
                    {frame_mem[20],frame_mem[21]}>MAX_PAYLOAD+4 ||
                    rx_count!=(24+{frame_mem[20],frame_mem[21]}+4) ||
                    {tail3,tail2,tail1,tail0}!=~frame_crc) begin
-                    frame_error<=1; state<=ST_IDLE; rx_count<=0;
+                    if(!relaxed) frame_error<=1; state<=ST_IDLE; rx_count<=0;
                 end else if({frame_mem[8],frame_mem[9],frame_mem[10],frame_mem[11],
                              frame_mem[12],frame_mem[13],frame_mem[14],frame_mem[15]}!=active_session) begin
                     // A complete frame from an older or unadopted session is
@@ -157,7 +161,7 @@ module bonded_wire_rx_lane #(
                     state<=ST_IDLE;rx_count<=0;
                 end else if({frame_mem[16],frame_mem[17],frame_mem[18],frame_mem[19]}!=expected_frame_sequence_override ||
                             expected_frame_sequence_override==32'hffffffff) begin
-                    frame_error<=1;state<=ST_IDLE;rx_count<=0;
+                    if(!relaxed) frame_error<=1;state<=ST_IDLE;rx_count<=0;
                 end else begin
                     out_packet_sequence<={frame_mem[24],frame_mem[25],frame_mem[26],frame_mem[27]};
                     out_frame_sequence<=expected_frame_sequence_override;

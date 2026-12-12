@@ -54,7 +54,7 @@ module tb_bonded_asymmetric_lane_loss;
         .LANE0_ID(0),.LANE1_ID(1),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd1),
         .EXPECTED_PEER_ID(64'd2),.MAX_PACKET_BYTES(64),.MAX_PAYLOAD(16'd64),
-        .PING_INTERVAL_CYCLES(32'd20),.PONG_TIMEOUT_CYCLES(32'd80)
+        .PING_INTERVAL_CYCLES(32'd200),.PONG_TIMEOUT_CYCLES(32'd1500)
     ) node_a (
         .bond_clk(bond_a),.bond_rst_n(rst_n),.lane0_up(lane0_up_a),.lane1_up(lane1_up_a),
         .lane0_tx_clk(a_tx0),.lane0_tx_rst_n(rst_n),
@@ -86,7 +86,7 @@ module tb_bonded_asymmetric_lane_loss;
         .LANE0_ID(0),.LANE1_ID(1),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd2),
         .EXPECTED_PEER_ID(64'd1),.MAX_PACKET_BYTES(64),.MAX_PAYLOAD(16'd64),
-        .PING_INTERVAL_CYCLES(32'd20),.PONG_TIMEOUT_CYCLES(32'd80)
+        .PING_INTERVAL_CYCLES(32'd200),.PONG_TIMEOUT_CYCLES(32'd1500)
     ) node_b (
         .bond_clk(bond_b),.bond_rst_n(rst_n),.lane0_up(lane0_up_b),.lane1_up(lane1_up_b),
         .lane0_tx_clk(b_tx0),.lane0_tx_rst_n(rst_n),
@@ -130,7 +130,9 @@ module tb_bonded_asymmetric_lane_loss;
         // its PING/PONG watchdog.
         @(negedge bond_a);lane0_up_a=0;
         cycles=0;
-        while((!fault_a || !fault_b) && cycles<1000) begin
+        // The PONG timeout must exceed the CONTROL round trip (~425 bonding
+        // cycles here); sessions only become active after a peer confirmation.
+        while((!fault_a || !fault_b) && cycles<5000) begin
             @(posedge bond_b);cycles=cycles+1;
         end
         repeat(4) @(posedge bond_b);

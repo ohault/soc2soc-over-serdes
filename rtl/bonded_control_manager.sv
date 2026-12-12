@@ -39,7 +39,13 @@ module bonded_control_manager #(
     output reg fault,
     output reg [63:0] active_session_id,
     output reg session_changed,
-    output reg session_initiated
+    output reg session_initiated,
+    // Set once a message only an established peer sends (CREDIT or PING) has
+    // been received in this session: the peer has completed the handshake too,
+    // so its RX datapath is open. Application DATA must wait for it: a peer
+    // that missed a READY is not yet established and would drop DATA (and the
+    // credit it consumes).
+    output reg peer_confirmed
 );
     reg [1:0] hello_seen,ready_seen;
     reg was_all_lanes_up;
@@ -57,6 +63,7 @@ module bonded_control_manager #(
     reg restart_pending;
     reg [31:0] restart_age;
     reg [31:0] hello_retry_age;
+    reg [31:0] confirm_age;
     wire tx_handshake = tx_pending && ctrl_tx_ready;
     wire rx_handshake = ctrl_rx_valid && ctrl_rx_ready;
     wire [7:0] rx_opcode = ctrl_rx_body[207:200];
@@ -180,6 +187,7 @@ module bonded_control_manager #(
             active_session_id<=INITIAL_SESSION_ID;highest_peer_session_id<=INITIAL_SESSION_ID;
             session_changed<=0;session_initiated<=0;restart_pending<=0;restart_age<=0;
             hello_retry_age<=0;
+            peer_confirmed<=0;confirm_age<=0;
         end else begin
             session_changed<=1'b0;
             session_initiated<=1'b0;
@@ -192,6 +200,7 @@ module bonded_control_manager #(
                 pong_pending<=0;pong_queued<=0;
                 restart_pending<=1;
                 restart_age<=0;
+                peer_confirmed<=0;confirm_age<=0;
                 // The higher peer adopts the lower peer's next epoch. A lane
                 // loss resets the RX lanes, so no frame sent before it can
                 // still arrive: forget the epoch, so that any HELLO from the
@@ -217,6 +226,7 @@ module bonded_control_manager #(
                 hello_sent<=0;ready_sent<=0;ready_queued<=0;
             end
 
+            if(confirm_age!=0) confirm_age<=confirm_age-1'b1;
             if(tx_handshake) begin
                 tx_pending<=0;
                 case(ctrl_tx_body[207:200])
@@ -233,6 +243,9 @@ module bonded_control_manager #(
                     8'h03: begin
                         last_advertised_bytes<=ctrl_tx_body[199:136];
                         last_advertised_packets<=ctrl_tx_body[135:104];
+                        // Until the peer confirms, resend a CREDIT every
+                        // HELLO_RETRY_CYCLES: it confirms this side to the peer.
+                        if(!peer_confirmed) confirm_age<=HELLO_RETRY_CYCLES;
                     end
                     8'h04: begin ping_interval_age<=0;ping_pending<=1;ping_queued<=0;ping_age<=0; end
                     8'h05: begin pong_pending<=0;pong_queued<=0; end
@@ -256,6 +269,7 @@ module bonded_control_manager #(
                     fault<=1'b0;
                     hello_seen<=rx_lane_mask;
                     ready_seen<=0;
+                    peer_confirmed<=0;confirm_age<=0;
                     hello_sent<=0;ready_sent<=0;ready_queued<=0;
                     tx_pending<=0;
                     remote_byte_limit<=rx_hello_bytes;
@@ -308,6 +322,7 @@ module bonded_control_manager #(
                     8'h03: begin
                         if(ctrl_rx_body_length!=13) begin fault<=1;session_established<=0; end
                         else begin
+                            peer_confirmed<=1'b1;
                             if(rx_credit_bytes>remote_byte_limit) remote_byte_limit<=rx_credit_bytes;
                             if(rx_credit_packets>remote_packet_limit) remote_packet_limit<=rx_credit_packets;
                         end
@@ -316,7 +331,10 @@ module bonded_control_manager #(
                         if(ctrl_rx_body_length!=5) begin fault<=1;session_established<=0; end
                         // Control messages may arrive once per lane: a PING
                         // whose nonce was already received is a duplicate.
-                        else if(rx_nonce!=pong_nonce) begin pong_pending<=1;pong_nonce<=rx_nonce; end
+                        else begin
+                            peer_confirmed<=1'b1;
+                            if(rx_nonce!=pong_nonce) begin pong_pending<=1;pong_nonce<=rx_nonce; end
+                        end
                     end
                     8'h05: begin
                         if(ctrl_rx_body_length==5 && !ping_pending && rx_nonce==ping_sent_nonce &&
@@ -348,7 +366,7 @@ module bonded_control_manager #(
                     highest_peer_session_id<=active_session_id+1'b1;
                     session_changed<=1'b1;session_initiated<=1'b1;
                     session_established<=1'b0;fault<=1'b0;
-                    hello_seen<=0;ready_seen<=0;
+                    hello_seen<=0;ready_seen<=0;peer_confirmed<=0;confirm_age<=0;
                     hello_sent<=0;ready_sent<=0;ready_queued<=0;tx_pending<=0;
                     remote_byte_limit<=0;remote_packet_limit<=0;
                     last_advertised_bytes<=0;last_advertised_packets<=0;
@@ -367,6 +385,7 @@ module bonded_control_manager #(
                 if(all_lanes_up && !hello_sent) queue_hello();
                 else if(all_lanes_up && hello_sent && hello_seen==2'b11 && !ready_sent && !ready_queued)
                     queue_ready();
+                else if(session_established && !peer_confirmed && confirm_age==0) queue_credit();
                 else if(pong_pending && !pong_queued) queue_pong(pong_nonce);
                 else if(session_established &&
                         (local_byte_limit!=last_advertised_bytes ||
