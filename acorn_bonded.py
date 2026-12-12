@@ -109,6 +109,7 @@ class BondedAcornSoC(SoC2SoC):
         self.sync += phy_errors_seen.eq(phy_errors_seen | phy_errors_sys)
 
         self._bond_status = CSRStatus(11, description="Bonded status: session active, control fault, two lane-up bits, packet tester error, two PHY TX errors and two PHY RX errors (sticky until a SoC reset) and two RX lanes not qualified (decoder errors or comma alignment pending).")
+        self._bond_gtp_restarts = CSRStatus(32, description="GTP init restarts by the bonded wrapper's watchdog (saturating, 8 bits each): SFP0 TX, SFP0 RX, SFP1 TX, SFP1 RX.")
         self._bond_tx_packets = CSRStatus(32, description="Bidirectional test packets transmitted.")
         self._bond_rx_packets = CSRStatus(32, description="Bidirectional test packets received and checked.")
         self.comb += [
@@ -121,6 +122,10 @@ class BondedAcornSoC(SoC2SoC):
                 phy_errors_seen,
                 self.bonded.gtp_rx_invalid[0],
                 self.bonded.gtp_rx_invalid[1],
+            )),
+            self._bond_gtp_restarts.status.eq(Cat(
+                self.bonded.gtp_tx_restarts[0], self.bonded.gtp_rx_restarts[0],
+                self.bonded.gtp_tx_restarts[1], self.bonded.gtp_rx_restarts[1],
             )),
             self._bond_tx_packets.status.eq(self.tester.tx_packets),
             self._bond_rx_packets.status.eq(self.tester.rx_packets),

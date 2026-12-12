@@ -11,6 +11,7 @@ from migen import *
 from migen.genlib.cdc import MultiReg
 from litex.gen import *
 from litex.soc.interconnect import stream
+from litex.soc.interconnect.csr import CSRField, CSRStatus, CSRStorage
 
 from liteiclink.serdes.gtp_7series import GTP, GTPQuadPLL
 
@@ -77,6 +78,95 @@ class _RxLaneQualifier(LiteXModule):
         ]
 
 
+class _GTPInitWatchdog(LiteXModule):
+    """Restart a GTP channel's TX or RX initialization when it reports ready but is not working.
+
+    Runs in the ``sys`` domain. On the Acorn (fabric QPLL reference), a GTP
+    channel can come out of initialization with ``tx_ready`` set and its TX
+    user clock stopped, or with ``rx_ready`` set and its receiver locked at the
+    wrong rate, and LiteICLink's own init watchdogs do not see either case.
+
+    - TX: ``tx_toggle`` (a bit that toggles in the TX user clock) has not
+      changed for ``tx_stall_cycles`` while ``tx_ready``: restart TX init.
+    - RX: the lane has not qualified within ``rx_timeout_cycles`` while
+      ``rx_ready``: restart RX init. Without a peer, this repeats every
+      ``rx_timeout_cycles``.
+
+    ``tx_restart``/``rx_restart`` are held for ``restart_cycles`` and must gate
+    the GTP's ``tx_enable``/``rx_enable``.
+    """
+
+    def __init__(self, tx_ready, tx_toggle, rx_ready, rx_qualified,
+                 tx_stall_cycles=10_000, rx_timeout_cycles=1_000_000, restart_cycles=1_000):
+        self.tx_restart  = Signal()
+        self.rx_restart  = Signal()
+        self.tx_restarts = Signal(8)  # Saturating counters, for diagnosis.
+        self.rx_restarts = Signal(8)
+
+        # # #
+
+        tx_toggle_sys = Signal()
+        tx_toggle_d   = Signal()
+        self.specials += MultiReg(tx_toggle, tx_toggle_sys)
+        tx_stall      = Signal(max=tx_stall_cycles + 1)
+        tx_hold       = Signal(max=restart_cycles + 1)
+        rx_wait       = Signal(max=rx_timeout_cycles + 1)
+        rx_hold       = Signal(max=restart_cycles + 1)
+        self.comb += [
+            self.tx_restart.eq(tx_hold != 0),
+            self.rx_restart.eq(rx_hold != 0),
+        ]
+        self.sync += [
+            tx_toggle_d.eq(tx_toggle_sys),
+            If(tx_hold != 0,
+                tx_hold.eq(tx_hold - 1),
+                tx_stall.eq(0),
+            ).Elif(~tx_ready | (tx_toggle_sys != tx_toggle_d),
+                tx_stall.eq(0),
+            ).Elif(tx_stall == tx_stall_cycles,
+                tx_stall.eq(0),
+                tx_hold.eq(restart_cycles),
+                If(self.tx_restarts != 0xff, self.tx_restarts.eq(self.tx_restarts + 1)),
+            ).Else(
+                tx_stall.eq(tx_stall + 1),
+            ),
+            If(rx_hold != 0,
+                rx_hold.eq(rx_hold - 1),
+                rx_wait.eq(0),
+            ).Elif(~rx_ready | rx_qualified,
+                rx_wait.eq(0),
+            ).Elif(rx_wait == rx_timeout_cycles,
+                rx_wait.eq(0),
+                rx_hold.eq(restart_cycles),
+                If(self.rx_restarts != 0xff, self.rx_restarts.eq(self.rx_restarts + 1)),
+            ).Else(
+                rx_wait.eq(rx_wait + 1),
+            ),
+        ]
+
+
+def _add_base_control(gtp, tx_restart, rx_restart):
+    """LiteICLink's GTP.add_base_control(), with init restarts from a watchdog.
+
+    Same CSRs (names, fields and reset values) as LiteICLink, but the GTP's
+    ``tx_enable``/``rx_enable`` are the CSR value AND NOT the watchdog restart.
+    """
+    gtp._tx_enable = CSRStorage(fields=[CSRField("enable", size=1, reset=1)])
+    gtp._tx_ready  = CSRStatus(fields=[CSRField("ready", size=1)])
+    gtp._tx_inhibit = CSRStorage(fields=[CSRField("inhibit", size=1)])
+    gtp._tx_produce_square_wave = CSRStorage(fields=[CSRField("enable", size=1)])
+    gtp._rx_enable = CSRStorage(fields=[CSRField("enable", size=1, reset=1)])
+    gtp._rx_ready  = CSRStatus(fields=[CSRField("ready", size=1)])
+    gtp.comb += [
+        gtp.tx_enable.eq(gtp._tx_enable.fields.enable & ~tx_restart),
+        gtp._tx_ready.fields.ready.eq(gtp.tx_ready),
+        gtp.tx_inhibit.eq(gtp._tx_inhibit.fields.inhibit),
+        gtp.tx_produce_square_wave.eq(gtp._tx_produce_square_wave.fields.enable),
+        gtp.rx_enable.eq(gtp._rx_enable.fields.enable & ~rx_restart),
+        gtp._rx_ready.fields.ready.eq(gtp.rx_ready),
+    ]
+
+
 class AcornBondedSerdes(LiteXModule):
     """Two-lane bonded transport PHY for the Acorn CLE-215+.
 
@@ -120,6 +210,8 @@ class AcornBondedSerdes(LiteXModule):
         self.rx_frame_error = Signal(2)
         self.gtp_rx_invalid = Signal(2)
         self.lane_up = Signal(2)
+        self.gtp_tx_restarts = [Signal(8), Signal(8)]
+        self.gtp_rx_restarts = [Signal(8), Signal(8)]
 
         rtl_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "rtl"))
         for filename in _BONDED_RTL:
@@ -178,7 +270,9 @@ class AcornBondedSerdes(LiteXModule):
             async_phy_clocks.extend([gtp.cd_tx.clk, gtp.cd_rx.clk])
 
             gtp.add_stream_endpoints()
-            gtp.add_base_control()
+            tx_restart = Signal()
+            rx_restart = Signal()
+            _add_base_control(gtp, tx_restart, rx_restart)
             gtp.add_prbs_control()
             gtp.add_loopback_control()
             gtp.add_electrical_control()
@@ -213,6 +307,22 @@ class AcornBondedSerdes(LiteXModule):
             self.specials += MultiReg(qualifier.qualified, qualified_sys, "sys")
             self.comb += self.gtp_rx_invalid[lane].eq(~qualified_sys)
             lane_up.append(gtp.tx_ready & gtp.rx_ready & qpll_lock_sys & qualified_sys)
+
+            # Restart TX init if the TX user clock stops, RX init if the lane
+            # does not qualify, while LiteICLink reports the channel ready.
+            tx_alive = Signal(10)
+            getattr(self.sync, tx_cd).__iadd__(tx_alive.eq(tx_alive + 1))
+            watchdog = _GTPInitWatchdog(
+                tx_ready=gtp.tx_ready, tx_toggle=tx_alive[-1],
+                rx_ready=gtp.rx_ready, rx_qualified=qualified_sys,
+            )
+            setattr(self.submodules, f"gtp{lane}_watchdog", watchdog)
+            self.comb += [
+                tx_restart.eq(watchdog.tx_restart),
+                rx_restart.eq(watchdog.rx_restart),
+                self.gtp_tx_restarts[lane].eq(watchdog.tx_restarts),
+                self.gtp_rx_restarts[lane].eq(watchdog.rx_restarts),
+            ]
 
         # The two channels have independent TX and recovered-RX clocks.
         # Declare their inter-channel paths asynchronous as in the legacy
