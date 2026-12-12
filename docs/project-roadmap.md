@@ -27,14 +27,14 @@ is an integration option, not a dependency of the bonding core.
 | Gowin 8b/10b FIFO mapper | Implemented; 4/8-symbol mapping regressions added | Maps 40/44-bit and 80/88-bit Gowin interfaces, including disparity and decoder-error flags |
 | Per-lane PHY bridge | Integrated as generic RTL | Independent TX/recovered-RX clocks, word packer/decoder, byte unpacker, session-drop flushing and sticky PHY faults |
 | Two-lane parallel-PHY node wrapper | Integrated RTL; CI passing | End-to-end parallel-word PHY tests, session-flush recovery and malformed-symbol fault propagation; no sustained line-rate claim |
-| Board-specific transceiver adapters | Acorn wrapper LiteX/Migen elaboration passing | Both 2.5 and 5.0 Gb/s targets elaborate with one shared QPLL and two GTP channels; no Vivado synthesis or hardware validation yet |
+| Board-specific transceiver adapters | Acorn: session and throttled traffic validated on hardware at 2.5 Gb/s | Vivado timing met; 300 s soak at ~51 MB/s per direction without error ([results](results/2026-12-12-bonded-acorn-hwtest.md)); full-rate traffic not supported by the byte-wide RX path; 5.0 Gb/s elaborates only |
 | PCIe / USB 3.x adapters | Future work | Must preserve each protocol's own ordering and flow-control rules |
 
 ## Current top-level RTL
 
 - `rtl/bonded_two_lane_node.sv`: autonomous byte-oriented node wrapper.
 - `rtl/bonded_two_lane_phy_word_node.sv`: parallel 8b/10b two-lane wrapper.
-- `soc2soc/bonded_acorn.py`: prototype LiteICLink GTP binding for the Acorn; not yet build-validated.
+- `soc2soc/bonded_acorn.py`: LiteICLink GTP binding for the Acorn; built and hardware-tested at 2.5 Gb/s.
 - `rtl/bonded_lane_phy_word_bridge.sv`: per-lane TX/RX clock-domain PHY bridge.
 - `rtl/bonded_control_manager.sv`: v0 session and credit manager.
 - `rtl/bonded_two_lane_endpoint.sv`: lower-level endpoint with external control ports.
@@ -111,12 +111,13 @@ it does not establish vendor timing closure or hardware operation.
 
 ## Next engineering steps
 
-1. Run Vivado synthesis and timing analysis for the conservative
-   one-byte-per-PHY-word profile. Check QPLL configuration, resource use, CDC
-   constraints and timing before generating a bitstream.
-2. Bring up the Acorn boards with the two-DAC topology. Validate QPLL lock,
-   TX/RX initialization, PRBS, polarity, comma alignment, lane mapping, session
-   recovery and sustained packet integrity on hardware.
+1. Done (12 December 2026): Vivado synthesis and timing closure, and Acorn
+   bring-up with the two-DAC topology (lanes, session, throttled sustained
+   traffic). Remaining on hardware: asymmetric reset recovery (resetting one
+   peer leaves the other in `control_fault`), and a worst-case sizing of the
+   PHY RX FIFO, which cannot be stalled on the GTP.
+2. Limit the offered load to what the receiver drains, or derive a TX rate
+   limit from it: today a sender can overflow the peer's PHY RX FIFO.
 3. Measure aggregate throughput and long-duration backpressure behavior on
    hardware; the current byte-wide framing and application RX path are not a
    full-rate multi-byte datapath.

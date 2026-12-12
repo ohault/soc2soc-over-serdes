@@ -49,9 +49,15 @@ configurations, and the generic Yosys memory-inference check. The RAM-backed
 receiver remains an experimental candidate and is not selected into the
 endpoint.
 
-No Vivado synthesis, timing closure, bitstream generation or physical hardware
-validation is claimed. Board-specific SERDES primitives and clocks remain
-outside the common bonding core.
+**Hardware (12 December 2026):** on two Acorn boards with crossed DAC cables at
+2.5 Gb/s, the bonded session establishes and a 300 s soak carries ~235 M
+64-byte test packets each way (~51 MB/s per direction) with no error or session
+drop; Vivado 2023.2 meets timing on both images. The receiver is byte-wide, so
+the packet tester is throttled (`--tester-gap`): back-to-back packets overflow
+the PHY RX FIFO. See
+[docs/results/2026-12-12-bonded-acorn-hwtest.md](docs/results/2026-12-12-bonded-acorn-hwtest.md).
+Board-specific SERDES primitives and clocks remain outside the common bonding
+core.
 
 - [Project roadmap](docs/project-roadmap.md)
 - [RTL control transport](docs/rtl-control-transport.md)
