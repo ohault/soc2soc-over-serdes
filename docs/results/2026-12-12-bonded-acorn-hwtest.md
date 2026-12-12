@@ -63,7 +63,30 @@ throttled to one packet per 128 bonding cycles (`--tester-gap=112`).
   datapath, or a TX rate limit derived from the receiver's drain rate, is needed for full rate.
 - The 64-word PHY RX FIFO is sized from measurement, not from a worst-case analysis of the
   stalls of the per-lane RX path.
-- Resetting A alone leaves B in `control_fault`: B ignores A's new HELLOs, which carry the same
-  session ID. Not fixed yet.
+- GTP initialization after a SoC reset is not always complete: in 1 of 10 one-sided resets (below),
+  a GTP channel reported `tx_ready` with its TX user clock stopped, and after restarting its TX init
+  the peer's receiver locked at half rate with `rx_ready` set. Restarting RX init (`rx_enable` 0 -> 1)
+  on all four channels recovered the link. The bonded wrapper has no watchdog that restarts a
+  channel's TX/RX init when its clock stops or its lane stays unqualified.
 - Bitstreams loaded with `openFPGALoader` directly (no SoC regeneration), using the CSR maps
   written at build time.
+
+#### One-sided reset recovery (same day, later images)
+
+Resetting one board alone (`ctrl_reset`: SoC, GTPs and bonded node) left the other in
+`control_fault`. Two causes, reproduced with `rtl/tb_bonded_gtp_one_side_reset.sv` and fixed:
+
+- The higher peer accepts only a HELLO with a strictly newer session ID (to reject delayed frames of
+  old epochs), but a lower peer that reboots restarts from its initial session ID. On a lane loss,
+  which resets the RX lanes, the higher peer now forgets its epoch, so any HELLO from the expected
+  peer is newer (`rtl/bonded_control_manager.sv`).
+- While a peer reboots, its GTPs send decodable but unframed words: the other peer's lanes stay
+  qualified, no physical RX reset occurs, and its sticky PHY RX faults latched then dropped the
+  next session as soon as it became active. PHY fault flags now latch only while the session is
+  active and clear once it has dropped (`rtl/bonded_lane_phy_word_bridge.sv`). `acorn_bonded.py`
+  keeps the PHY error bits of `bond_status` sticky until a SoC reset for diagnosis.
+
+Hardware, images built with these fixes (A: WNS +0.144 ns, B: WNS +0.646 ns), alternate resets of A
+and B during traffic: 9 of 10 recovered, each in ~0.3 s, with ~0.8 M packets/s each way again
+within the following 1.5 s (which spans a keepalive). The 10th (a reset of B) failed in the GTP
+layer, see the limitation above.
