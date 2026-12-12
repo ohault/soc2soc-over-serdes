@@ -14,21 +14,26 @@ release it when done, and leave the boards in the known state.**
    locks of all the boards at once:
    ```sh
    export SOC2SOC_LOCK_OWNER=<session-name>
-   ./board_lock.py acquire 1-3 1-5 --purpose="<what you are doing>"
+   ./board_lock.py acquire 1-2 1-5 --purpose="<what you are doing>"
    ```
    `acorn_soc2soc.py --load/--flash --usb-port=<port>` refuses a board locked by another owner.
 2. **Lock the cabled peers too.** Reprogramming or resetting a board drops the links of the boards
    cabled to it and corrupts their counters. Between boards (scenarios 2 and 3), lock both A and B.
 3. **If a board is locked by someone else, stop and report it** (`./board_lock.py status` shows who,
    what and since when). Never `--force` a release unless the user confirms the holder is gone.
-4. **Restore the known state, then release:** `./board_lock.py release 1-3 1-5`.
+4. **Restore the known state, then release:** `./board_lock.py release 1-2 1-5`.
 
 ### Bench inventory
 
 | Board | Host USB port | UART | `litex_server` port |
 |-------|---------------|------|---------------------|
-| A | `1-3` | `/dev/serial/by-path/pci-0000:00:14.0-usb-0:3:1.1-port0` | 1234 |
+| A | `1-2` | `/dev/serial/by-path/pci-0000:00:14.0-usb-0:2:1.1-port0` | 1234 |
 | B | `1-5` | `/dev/serial/by-path/pci-0000:00:14.0-usb-0:5:1.1-port0` | 1235 |
+
+The ports move when boards are replugged: check them with
+`grep . /sys/bus/usb/devices/1-*/product` (the Acorns are "Dual RS232-HS"). A Sipeed Tang (USB
+Debugger) shares the bench, on `1-4`; another project's `litex_server` for it may hold port 1234
+(`ss -ltnp`). Use another port for board A rather than stopping it.
 
 ### Known state
 
@@ -39,10 +44,10 @@ release it when done, and leave the boards in the known state.**
 
 To restore it (with the locks held):
 ```sh
-./acorn_soc2soc.py --with-stream --load --usb-port=1-3
+./acorn_soc2soc.py --with-stream --load --usb-port=1-2
 ./acorn_soc2soc.py --with-stream --load --usb-port=1-5
 # Restart each litex_server (stop the old one by PID first):
-nohup litex_server --uart --uart-port=/dev/serial/by-path/pci-0000:00:14.0-usb-0:3:1.1-port0 --bind-port=1234 > /tmp/litex_server_A.log 2>&1 &
+nohup litex_server --uart --uart-port=/dev/serial/by-path/pci-0000:00:14.0-usb-0:2:1.1-port0 --bind-port=1234 > /tmp/litex_server_A.log 2>&1 &
 nohup litex_server --uart --uart-port=/dev/serial/by-path/pci-0000:00:14.0-usb-0:5:1.1-port0 --bind-port=1235 > /tmp/litex_server_B.log 2>&1 &
 ./test_soc2soc.py --boards=AB reset-counters   # Reloading a board corrupts its peers' counters.
 ./test_soc2soc.py --boards=AB status
