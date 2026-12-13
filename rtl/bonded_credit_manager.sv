@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Cumulative byte and packet credit accounting for one bonded session.
 // All counters are session-scoped and must be reset before wraparound.
+//
+// Sender admission (tx_reserve_ready) is decided from registers, so that the
+// 64-bit limit arithmetic is not on the path of the application's tx_ready.
+// Contract for remote_byte_limit and remote_packet_limit: they may rise at
+// any time and take effect one cycle later; they may fall only together with
+// rst (a new session epoch). tx_reserve_ready is low in the cycle after a
+// reservation and in the first cycle after rst.
 module bonded_credit_manager #(
     parameter [63:0] INITIAL_RX_BYTES = 64'd16384,
     parameter [31:0] INITIAL_RX_PACKETS = 32'd64
@@ -54,11 +61,24 @@ module bonded_credit_manager #(
     wire consume_within_limit = rx_accept_fire ?
         consume_within_accepted_with_current : consume_within_accepted;
 
-    assign tx_reserve_ready = (tx_bytes_sum[64] == 1'b0) &&
-        (tx_packets_sum[32] == 1'b0) &&
-        (tx_bytes_sum[63:0] <= remote_byte_limit) &&
-        (tx_packets_sum[31:0] <= remote_packet_limit) &&
-        (tx_reserved_packets < 32'hffff_ffff);
+    // Sender admission from registered headroom. The registers describe the
+    // limits and counters of the previous cycle, which can only under-state
+    // the present credit:
+    // - a limit that rose in between leaves more room than registered;
+    // - the counters move only on a reservation, and the cycle after one is
+    //   blanked (tx_blank) until the registers have seen the new counters;
+    // - a limit that fell comes with rst, which closes the admission.
+    // A reservation is at most 65535 bytes, so saturating the headroom at
+    // 65536 loses nothing. tx_byte_ok refuses every size, including zero,
+    // while the limit is below the reserved count.
+    reg [16:0] tx_byte_headroom;
+    reg tx_byte_ok;
+    reg tx_packet_ok;
+    reg tx_blank;
+    wire tx_byte_limit_below = remote_byte_limit < tx_reserved_bytes;
+    wire [63:0] tx_byte_room = remote_byte_limit - tx_reserved_bytes;
+    assign tx_reserve_ready = !tx_blank && tx_packet_ok && tx_byte_ok &&
+        ({1'b0,tx_reserve_bytes} <= tx_byte_headroom);
     assign rx_accept_ready = (rx_bytes_sum[64] == 1'b0) &&
         (rx_packets_sum[32] == 1'b0) &&
         (rx_bytes_sum[63:0] <= local_byte_limit) &&
@@ -87,6 +107,10 @@ module bonded_credit_manager #(
         if (rst) begin
             tx_reserved_bytes <= 0;
             tx_reserved_packets <= 0;
+            tx_byte_headroom <= 0;
+            tx_byte_ok <= 1'b0;
+            tx_packet_ok <= 1'b0;
+            tx_blank <= 1'b0;
             rx_accepted_bytes <= 0;
             rx_accepted_packets <= 0;
             rx_consumed_bytes <= 0;
@@ -102,6 +126,12 @@ module bonded_credit_manager #(
                 tx_reserved_bytes <= tx_bytes_sum[63:0];
                 tx_reserved_packets <= tx_packets_sum[31:0];
             end
+            tx_byte_headroom <= tx_byte_limit_below ? 17'd0 :
+                (|tx_byte_room[63:16]) ? 17'h10000 : {1'b0,tx_byte_room[15:0]};
+            tx_byte_ok <= !tx_byte_limit_below;
+            tx_packet_ok <= (tx_reserved_packets < remote_packet_limit) &&
+                (tx_reserved_packets != 32'hffff_ffff);
+            tx_blank <= tx_reserve_valid && tx_reserve_ready;
             if (rx_accept_valid && rx_accept_ready) begin
                 rx_accepted_bytes <= rx_bytes_sum[63:0];
                 rx_accepted_packets <= rx_packets_sum[31:0];
@@ -125,4 +155,22 @@ module bonded_credit_manager #(
             end
         end
     end
+
+    `ifndef SYNTHESIS
+    // synthesis translate_off
+    // The direct comparison against the present limits and counters. The
+    // registered admission may refuse what this accepts, never the opposite.
+    wire tx_reserve_within_limits = (tx_bytes_sum[64] == 1'b0) &&
+        (tx_packets_sum[32] == 1'b0) &&
+        (tx_bytes_sum[63:0] <= remote_byte_limit) &&
+        (tx_packets_sum[31:0] <= remote_packet_limit) &&
+        (tx_reserved_packets < 32'hffff_ffff);
+    always @(posedge clk) begin
+        if (!rst && tx_reserve_valid && tx_reserve_ready && !tx_reserve_within_limits)
+            $fatal(1, "%m: reservation of %0d bytes beyond the remote limits (reserved %0d bytes, %0d packets; limits %0d bytes, %0d packets)",
+                tx_reserve_bytes, tx_reserved_bytes, tx_reserved_packets,
+                remote_byte_limit, remote_packet_limit);
+    end
+    // synthesis translate_on
+    `endif
 endmodule
