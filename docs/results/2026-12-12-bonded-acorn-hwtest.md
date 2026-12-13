@@ -203,3 +203,29 @@ Hardware images: A WNS +0.181 ns, B WNS +0.197 ns. In simulation, batching every
 overflows, so the margin on lane bandwidth for small packets is modest. With a slow receiving
 application (one byte every 3 cycles) the sender settles at the reading rate (33.3 MB/s) without error.
 
+#### Mixed packet sizes: deep RX elastic FIFO and a CONTROL CDC reset fix (2026-12-13)
+
+The tester's mixed-size mode (`--tester-packet-bytes=0`: 4, 16, 32, 64, 128, 256, 1500 and 4096 bytes in
+equal shares, sizes predicted by both peers from their packet counters) exposed two receiver faults in
+simulation that uniform sizes hide:
+
+- **PHY RX overflow behind a large frame.** A lane's DATA decoder (`rtl/bonded_wire_rx_lane.sv`)
+  validates a whole frame before releasing its payload and accepts nothing while it outputs it (at
+  most one byte per bonding cycle shared by both lanes: 41 us or more for 4 KB). Small packets the
+  sender places on that lane meanwhile only had the 64-word PHY RX FIFO and the 64-byte elastic FIFO.
+  What can arrive is bounded by the packets in flight (with 8 alternating over 2 lanes, at most 3
+  follow a frame on its lane, ~12.4 KB with framing): the Acorn target now uses a 16 KB per-lane
+  elastic FIFO, mapped to block RAM (`rtl/bonded_sync_byte_fifo.sv` now has a registered read).
+- **Garbage CONTROL messages after a session flush.** The RX CONTROL CDC FIFOs were reset with a
+  bonding-clock pulse on the read side and later lane-clock pulses on the write side (lane 1's read
+  side also ignored flushes); a message written in between left the read side delivering entries
+  never written, decoded as CONTROL messages, and the first one faulted the session. Both read sides
+  now reset on either event and stay in reset for 16 bonding cycles (`rtl/bonded_two_lane_rx.sv`).
+
+Hardware (A: WNS +0.051 ns, B: WNS +0.097 ns; block RAM 33.5 tiles), back-to-back mixed sizes,
+300 s: **56.9 MB/s per direction** (74.7 k packets/s, 22.4 M packets each way), no error, no session
+drop, no RX error source. Simulation: 53 MB/s. Mixed traffic is slower than uniform sizes because each
+lane releases a frame only once it is complete and validated: a cut-through lane decoder (payload
+released as it arrives, the packet discarded in the reorder store if its CRC fails) would remove both
+the stall and the need for the deep FIFO.
+

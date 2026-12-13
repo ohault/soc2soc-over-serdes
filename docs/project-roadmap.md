@@ -123,6 +123,8 @@ it does not establish vendor timing closure or hardware operation.
    with 64, 256 and 4096-byte packets (two-slot TX scheduler); then 80 MB/s with
    64-byte packets (8 packets in flight, batched CREDIT updates). A slow
    receiving application holds the sender at its reading rate (simulation).
+   Mixed sizes (4 B to 4 KB): 57 MB/s per direction without error, with a
+   16 KB per-lane RX elastic FIFO. Next: a cut-through lane DATA decoder.
 4. Widen the entire datapath for full-rate operation: TX/RX wire framing and
    CRC, CONTROL/DATA arbitration, per-lane CDC, packet reorder/reassembly and
    the logical application RX interface. Add sustained-rate regressions for
