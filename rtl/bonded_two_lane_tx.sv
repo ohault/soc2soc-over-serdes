@@ -7,7 +7,17 @@ module bonded_two_lane_tx #(
     parameter integer FIFO_DEPTH = 64,
     parameter integer MAX_PACKET_BYTES = 4096,
     parameter integer LANE0_ID = 0,
-    parameter integer LANE1_ID = 1
+    parameter integer LANE1_ID = 1,
+    // DATA pacing, in payload bytes per bond_clk cycle: TX_RATE_NUM/TX_RATE_DEN
+    // (0 disables it). The peer's receiver stores payload at a bounded rate
+    // and its PHY RX cannot be stalled, while a packet leaves on one lane at
+    // that lane's full rate: pace the scheduler's output below the receiver's
+    // rate. Bursts are bounded by TX_RATE_BURST_BYTES; each packet is also
+    // charged TX_RATE_PACKET_OVERHEAD_BYTES (the receiver's per-packet cost).
+    parameter integer TX_RATE_NUM = 0,
+    parameter integer TX_RATE_DEN = 1,
+    parameter integer TX_RATE_BURST_BYTES = 64,
+    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES = 0
 ) (
     input wire bond_clk,
     input wire bond_rst_n,
@@ -111,7 +121,31 @@ module bonded_two_lane_tx #(
         .local_byte_limit(), .local_packet_limit(), .credit_error()
     );
 
-    assign sched_ready={fifo1_wr_ready,fifo0_wr_ready};
+    // Token bucket in 1/TX_RATE_DEN byte units. A beat may leave while the
+    // balance is non-negative; it is charged its payload bytes (plus the
+    // per-packet overhead on SOP), so the balance can go briefly negative.
+    localparam integer RATE_MAX = TX_RATE_BURST_BYTES * TX_RATE_DEN;
+    initial begin
+        if(TX_RATE_NUM<0 || TX_RATE_DEN<=0 || TX_RATE_BURST_BYTES<KEEP_WIDTH)
+            $error("invalid DATA pacing parameters");
+    end
+    reg signed [31:0] rate_tokens;
+    wire rate_ok = (TX_RATE_NUM==0) || !rate_tokens[31];
+    function integer keep_bytes(input [KEEP_WIDTH-1:0] keep);
+        integer k; begin keep_bytes=0; for(k=0;k<KEEP_WIDTH;k=k+1) keep_bytes=keep_bytes+keep[k]; end
+    endfunction
+    wire [1:0] sched_fire = sched_valid & sched_ready;
+    wire signed [31:0] rate_cost =
+        (sched_fire[0] ? (keep_bytes(sched_keep[0 +: KEEP_WIDTH]) +
+                          (sched_sop[0] ? TX_RATE_PACKET_OVERHEAD_BYTES : 0)) : 0) +
+        (sched_fire[1] ? (keep_bytes(sched_keep[KEEP_WIDTH +: KEEP_WIDTH]) +
+                          (sched_sop[1] ? TX_RATE_PACKET_OVERHEAD_BYTES : 0)) : 0);
+    wire signed [31:0] rate_next = rate_tokens + TX_RATE_NUM - rate_cost*TX_RATE_DEN;
+    always @(posedge bond_clk or negedge bond_rst_n) begin
+        if(!bond_rst_n) rate_tokens<=RATE_MAX;
+        else if(TX_RATE_NUM!=0) rate_tokens<=(rate_next>RATE_MAX) ? RATE_MAX : rate_next;
+    end
+    assign sched_ready={fifo1_wr_ready && rate_ok,fifo0_wr_ready && rate_ok};
     bonded_packet_tx #(
         .DATA_WIDTH(DATA_WIDTH),.LANE_COUNT(LANE_COUNT),
         .MAX_PACKET_BYTES(MAX_PACKET_BYTES)
@@ -139,13 +173,13 @@ module bonded_two_lane_tx #(
 
     bonded_async_fifo #(.DATA_WIDTH(META_WIDTH),.DEPTH(FIFO_DEPTH)) lane0_fifo (
         .wr_clk(bond_clk),.wr_rst_n(bond_rst_n && lane0_rst_n),
-        .wr_valid(sched_valid[0]),.wr_ready(fifo0_wr_ready),.wr_data(fifo0_in),
+        .wr_valid(sched_valid[0] && rate_ok),.wr_ready(fifo0_wr_ready),.wr_data(fifo0_in),
         .rd_clk(lane0_clk),.rd_rst_n(bond_rst_n && lane0_rst_n),
         .rd_valid(fifo0_rd_valid),.rd_ready(enc0_in_ready),.rd_data(fifo0_out)
     );
     bonded_async_fifo #(.DATA_WIDTH(META_WIDTH),.DEPTH(FIFO_DEPTH)) lane1_fifo (
         .wr_clk(bond_clk),.wr_rst_n(bond_rst_n && lane1_rst_n),
-        .wr_valid(sched_valid[1]),.wr_ready(fifo1_wr_ready),.wr_data(fifo1_in),
+        .wr_valid(sched_valid[1] && rate_ok),.wr_ready(fifo1_wr_ready),.wr_data(fifo1_in),
         .rd_clk(lane1_clk),.rd_rst_n(bond_rst_n && lane1_rst_n),
         .rd_valid(fifo1_rd_valid),.rd_ready(enc1_in_ready),.rd_data(fifo1_out)
     );

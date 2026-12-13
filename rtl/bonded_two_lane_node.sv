@@ -18,7 +18,12 @@ module bonded_two_lane_node #(
     parameter [15:0] MAX_PAYLOAD=MAX_PACKET_BYTES,
     parameter [31:0] RESTART_BACKOFF_CYCLES=32'd64,
     parameter [31:0] PING_INTERVAL_CYCLES=32'd100000000,
-    parameter [31:0] PONG_TIMEOUT_CYCLES=32'd300000000
+    parameter [31:0] PONG_TIMEOUT_CYCLES=32'd300000000,
+    // DATA pacing (see bonded_two_lane_tx); TX_RATE_NUM=0 disables it.
+    parameter integer TX_RATE_NUM=0,
+    parameter integer TX_RATE_DEN=1,
+    parameter integer TX_RATE_BURST_BYTES=64,
+    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES=0
 ) (
     input wire bond_clk,
     input wire bond_rst_n,
@@ -214,7 +219,10 @@ module bonded_two_lane_node #(
         .DATA_WIDTH(DATA_WIDTH),.KEEP_WIDTH(KEEP_WIDTH),
         .TX_FIFO_DEPTH(TX_FIFO_DEPTH),.RX_FIFO_DEPTH(RX_FIFO_DEPTH),
         .REORDER_WINDOW(REORDER_WINDOW),.MAX_PACKET_BYTES(MAX_PACKET_BYTES),
-        .LANE0_ID(LANE0_ID),.LANE1_ID(LANE1_ID),.DYNAMIC_LANE_MAP(1)
+        .LANE0_ID(LANE0_ID),.LANE1_ID(LANE1_ID),.DYNAMIC_LANE_MAP(1),
+        .TX_RATE_NUM(TX_RATE_NUM),.TX_RATE_DEN(TX_RATE_DEN),
+        .TX_RATE_BURST_BYTES(TX_RATE_BURST_BYTES),
+        .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES)
     ) endpoint (
         .bond_clk(bond_clk),.bond_rst_n(bond_rst_n),
         .control_tx_rst_n(control_tx_rst_n),.session_rx_reset_toggle(session_rx_reset_toggle),

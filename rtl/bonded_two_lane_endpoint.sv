@@ -11,7 +11,12 @@ module bonded_two_lane_endpoint #(
     parameter integer MAX_PACKET_BYTES = 4096,
     parameter integer LANE0_ID = 0,
     parameter integer LANE1_ID = 1,
-    parameter integer DYNAMIC_LANE_MAP = 0
+    parameter integer DYNAMIC_LANE_MAP = 0,
+    // DATA pacing (see bonded_two_lane_tx); TX_RATE_NUM = 0 disables it.
+    parameter integer TX_RATE_NUM = 0,
+    parameter integer TX_RATE_DEN = 1,
+    parameter integer TX_RATE_BURST_BYTES = 64,
+    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES = 0
 ) (
     input wire bond_clk,
     input wire bond_rst_n,
@@ -101,7 +106,10 @@ module bonded_two_lane_endpoint #(
     bonded_two_lane_tx #(
         .DATA_WIDTH(DATA_WIDTH), .KEEP_WIDTH(KEEP_WIDTH),
         .FIFO_DEPTH(TX_FIFO_DEPTH), .MAX_PACKET_BYTES(MAX_PACKET_BYTES),
-        .LANE0_ID(LANE0_ID), .LANE1_ID(LANE1_ID)
+        .LANE0_ID(LANE0_ID), .LANE1_ID(LANE1_ID),
+        .TX_RATE_NUM(TX_RATE_NUM),.TX_RATE_DEN(TX_RATE_DEN),
+        .TX_RATE_BURST_BYTES(TX_RATE_BURST_BYTES),
+        .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES)
     ) tx_path (
         .bond_clk(bond_clk), .bond_rst_n(datapath_rst_n), .global_rst_n(bond_rst_n),
         .control_rst_n(control_tx_rst_n), .session_reset_toggle(session_rx_flush_toggle),

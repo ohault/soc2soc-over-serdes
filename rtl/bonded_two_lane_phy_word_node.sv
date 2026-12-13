@@ -22,7 +22,12 @@ module bonded_two_lane_phy_word_node #(
     parameter [15:0] PROFILE_ID=16'd1,
     parameter [15:0] MAX_PAYLOAD=MAX_PACKET_BYTES,
     parameter [31:0] PING_INTERVAL_CYCLES=32'd100000000,
-    parameter [31:0] PONG_TIMEOUT_CYCLES=32'd300000000
+    parameter [31:0] PONG_TIMEOUT_CYCLES=32'd300000000,
+    // DATA pacing (see bonded_two_lane_tx); TX_RATE_NUM=0 disables it.
+    parameter integer TX_RATE_NUM=0,
+    parameter integer TX_RATE_DEN=1,
+    parameter integer TX_RATE_BURST_BYTES=64,
+    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES=0
 ) (
     input wire bond_clk,input wire bond_rst_n,
     input wire lane0_up,input wire lane1_up,
@@ -89,7 +94,10 @@ module bonded_two_lane_phy_word_node #(
         .SESSION_ID(SESSION_ID),.LOCAL_PEER_ID(LOCAL_PEER_ID),
         .EXPECTED_PEER_ID(EXPECTED_PEER_ID),.PROFILE_ID(PROFILE_ID),
         .MAX_PAYLOAD(MAX_PAYLOAD),.PING_INTERVAL_CYCLES(PING_INTERVAL_CYCLES),
-        .PONG_TIMEOUT_CYCLES(PONG_TIMEOUT_CYCLES)
+        .PONG_TIMEOUT_CYCLES(PONG_TIMEOUT_CYCLES),
+        .TX_RATE_NUM(TX_RATE_NUM),.TX_RATE_DEN(TX_RATE_DEN),
+        .TX_RATE_BURST_BYTES(TX_RATE_BURST_BYTES),
+        .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES)
     ) node (
         .bond_clk(bond_clk),.bond_rst_n(bond_rst_n),
         .lane0_up(lane0_up && !lane0_phy_tx_error),
