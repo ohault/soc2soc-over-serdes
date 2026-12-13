@@ -302,18 +302,33 @@ module bonded_two_lane_rx #(
     end
 
     // Mapping values are static once learned in their recovered-clock
-    // domains. Synchronize VALID first-class and the stable ID buses into the
-    // bonding clock to reject a peer that advertises one TX lane ID on both
-    // physical paths.
+    // domains. Synchronize them into the bonding clock to reject a peer that
+    // advertises one TX lane ID on both physical paths. VALID and the ID bits
+    // of a lane change together (learning, or a lane RX reset that restores
+    // the defaults) but cross through independent synchronizers, so a sample
+    // can mix old and new values: with crossed cables (lane 0 learns ID 1,
+    // lane 1 learns ID 0), a lane reset seen as "still valid, ID back to its
+    // default" looks like a duplicate. Compare only mappings that have been
+    // stable for MAP_STABLE_SAMPLES bonding-clock samples, and clear the
+    // verdict when a lane relearns its mapping, so that a transient never
+    // latches an error that only a reset of the bonding domain would clear.
+    localparam integer MAP_STABLE_SAMPLES = 3;
     (* async_reg = "true" *) reg [1:0] lane_map_valid_sync1,lane_map_valid_sync2;
     (* async_reg = "true" *) reg [7:0] lane0_remote_id_sync1,lane0_remote_id_sync2;
     (* async_reg = "true" *) reg [7:0] lane1_remote_id_sync1,lane1_remote_id_sync2;
+    reg [1:0] lane_map_valid_prev;
+    reg [7:0] lane0_remote_id_prev,lane1_remote_id_prev;
+    reg [1:0] lane_map_stable_count;
     reg duplicate_remote_lane_id;
+    wire lane_map_sample_unchanged = lane_map_valid_sync2==lane_map_valid_prev &&
+        lane0_remote_id_sync2==lane0_remote_id_prev && lane1_remote_id_sync2==lane1_remote_id_prev;
     always @(posedge bond_clk or negedge control_rst_n) begin
         if(!control_rst_n) begin
             lane_map_valid_sync1<=0;lane_map_valid_sync2<=0;
             lane0_remote_id_sync1<=0;lane0_remote_id_sync2<=0;
             lane1_remote_id_sync1<=0;lane1_remote_id_sync2<=0;
+            lane_map_valid_prev<=0;lane0_remote_id_prev<=0;lane1_remote_id_prev<=0;
+            lane_map_stable_count<=0;
             duplicate_remote_lane_id<=1'b0;
         end else begin
             lane_map_valid_sync1<={lane1_mapping_valid,lane0_mapping_valid};
@@ -322,8 +337,17 @@ module bonded_two_lane_rx #(
             lane0_remote_id_sync2<=lane0_remote_id_sync1;
             lane1_remote_id_sync1<=lane1_remote_lane_id;
             lane1_remote_id_sync2<=lane1_remote_id_sync1;
-            if(DYNAMIC_LANE_MAP && lane_map_valid_sync2==2'b11 &&
-               lane0_remote_id_sync2==lane1_remote_id_sync2)
+            lane_map_valid_prev<=lane_map_valid_sync2;
+            lane0_remote_id_prev<=lane0_remote_id_sync2;
+            lane1_remote_id_prev<=lane1_remote_id_sync2;
+            if(!lane_map_sample_unchanged) lane_map_stable_count<=0;
+            else if(lane_map_stable_count!=MAP_STABLE_SAMPLES-1)
+                lane_map_stable_count<=lane_map_stable_count+1'b1;
+            if(lane_map_valid_sync2!=2'b11)
+                duplicate_remote_lane_id<=1'b0;
+            else if(DYNAMIC_LANE_MAP && lane_map_sample_unchanged &&
+                    lane_map_stable_count==MAP_STABLE_SAMPLES-1 &&
+                    lane0_remote_id_sync2==lane1_remote_id_sync2)
                 duplicate_remote_lane_id<=1'b1;
         end
     end

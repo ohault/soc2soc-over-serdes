@@ -530,6 +530,15 @@ jobs:
             rtl/bonded_two_lane_phy_word_node.sv rtl/tb_bonded_duplicate_remote_lane_id.sv
           vvp /tmp/tb_duplicate_lane_id
 
+      - name: Compile and run lane-mapping CDC race regression
+        run: |
+          iverilog -g2012 -Wall -s tb_bonded_lane_map_race -o /tmp/tb_lane_map_race \
+            rtl/bonded_wire_rx_lane.sv rtl/bonded_wire_rx_demux.sv rtl/bonded_control_frame_rx.sv \
+            rtl/bonded_async_fifo.sv rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv \
+            rtl/bonded_credit_manager.sv rtl/bonded_two_lane_rx.sv rtl/tb_bonded_lane_map_race.sv
+          vvp /tmp/tb_lane_map_race | tee /tmp/tb_lane_map_race.log
+          grep -q '^PASS' /tmp/tb_lane_map_race.log
+
       - name: Compile and run asymmetric lane-loss heartbeat regression
         run: |
           iverilog -g2012 -Wall -s tb_bonded_asymmetric_lane_loss -o /tmp/tb_asymmetric_lane_loss \
