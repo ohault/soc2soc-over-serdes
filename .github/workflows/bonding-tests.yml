@@ -231,6 +231,8 @@ jobs:
           iverilog -g2012 -Wall -s tb_bonded_two_lane_rx -o /tmp/tb_two_lane_rx \
             rtl/bonded_wire_rx_lane.sv rtl/bonded_wire_rx_demux.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_async_fifo.sv rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv rtl/bonded_credit_manager.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_rx.sv rtl/tb_bonded_two_lane_rx.sv
           vvp /tmp/tb_two_lane_rx
 
@@ -253,6 +255,8 @@ jobs:
             rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
             rtl/bonded_two_lane_tx.sv rtl/bonded_two_lane_cdc.sv \
             rtl/bonded_packet_rx.sv rtl/bonded_wire_rx_demux.sv rtl/bonded_control_frame_rx.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_rx.sv rtl/bonded_session_gate.sv rtl/bonded_two_lane_endpoint.sv rtl/tb_bonded_two_lane_endpoint.sv
           vvp /tmp/tb_two_lane_endpoint
 
@@ -308,6 +312,8 @@ jobs:
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_async_fifo.sv rtl/bonded_two_lane_cdc.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_packet_rx.sv rtl/bonded_credit_manager.sv rtl/bonded_two_lane_rx.sv \
             rtl/tb_bonded_two_lane_rx_control.sv
           vvp /tmp/tb_two_lane_rx_control
@@ -316,6 +322,8 @@ jobs:
         run: |
           iverilog -g2012 -Wall -s tb_bonded_two_lane_node -o /tmp/tb_two_lane_node \
             rtl/bonded_control_manager.sv rtl/bonded_two_lane_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_tx.sv rtl/bonded_two_lane_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_credit_manager.sv rtl/bonded_async_fifo.sv \
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
@@ -352,6 +360,8 @@ jobs:
             rtl/bonded_packet_tx.sv rtl/bonded_phy_8b10b_word_adapter.sv rtl/bonded_phy_word_to_byte.sv \
             rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_two_lane_cdc.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv rtl/bonded_two_lane_phy_word_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_rx.sv rtl/bonded_two_lane_tx.sv rtl/bonded_wire_rx_demux.sv \
             rtl/bonded_wire_rx_framer.sv rtl/bonded_wire_rx_lane.sv rtl/bonded_wire_tx_lane.sv \
             rtl/tb_bonded_tx_pacing.sv"
@@ -387,6 +397,126 @@ jobs:
             -Ptb_bonded_tx_pacing.RUN_US=600 -Ptb_bonded_tx_pacing.MIN_MBPS=45.0 -o /tmp/tb_tx_pacing_mixed $F
           vvp -n /tmp/tb_tx_pacing_mixed | tee /tmp/tb_tx_pacing_mixed.log
           grep -q '^PASS' /tmp/tb_tx_pacing_mixed.log
+
+      - name: Compile and run dual-clock packet ring regression
+        run: |
+          iverilog -g2012 -Wall -s tb_bonded_packet_ring -o /tmp/tb_packet_ring \
+            rtl/bonded_async_fifo.sv rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv \
+            rtl/tb_bonded_packet_ring.sv
+          vvp -n /tmp/tb_packet_ring | tee /tmp/tb_packet_ring.log
+          grep -q '^PASS' /tmp/tb_packet_ring.log
+
+      - name: Compare the ring-store DATA decoder with the buffered DATA decoder
+        run: |
+          F="rtl/bonded_wire_rx_lane.sv rtl/bonded_async_fifo.sv rtl/bonded_dc_ram.sv \
+            rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv rtl/bonded_wire_rx_lane_store.sv \
+            rtl/tb_bonded_wire_rx_lane_store.sv"
+          iverilog -g2012 -Wall -s tb_bonded_wire_rx_lane_store -o /tmp/tb_lane_store $F
+          vvp -n /tmp/tb_lane_store | tee /tmp/tb_lane_store.log
+          grep -q '^PASS' /tmp/tb_lane_store.log
+          if grep -q '^ERROR' /tmp/tb_lane_store.log; then exit 1; fi
+          # Static lane ID and a small ring that wraps and fills often.
+          iverilog -g2012 -Wall -s tb_bonded_wire_rx_lane_store -Ptb_bonded_wire_rx_lane_store.DYNAMIC=0 \
+            -Ptb_bonded_wire_rx_lane_store.MAX_PAYLOAD=64 -Ptb_bonded_wire_rx_lane_store.RING_WORDS=32 \
+            -Ptb_bonded_wire_rx_lane_store.FRAMES=4000 -o /tmp/tb_lane_store_small $F
+          vvp -n /tmp/tb_lane_store_small | tee /tmp/tb_lane_store_small.log
+          grep -q '^PASS' /tmp/tb_lane_store_small.log
+          if grep -q '^ERROR' /tmp/tb_lane_store_small.log; then exit 1; fi
+
+      - name: Compile and run in-order packet ring merge and serializer regression
+        run: |
+          F="rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv rtl/bonded_credit_manager.sv \
+            rtl/tb_bonded_packet_rx_merge.sv"
+          iverilog -g2012 -Wall -s tb_bonded_packet_rx_merge -o /tmp/tb_packet_rx_merge $F
+          vvp -n /tmp/tb_packet_rx_merge | tee /tmp/tb_packet_rx_merge.log
+          grep -q '^PASS' /tmp/tb_packet_rx_merge.log
+          if grep -q '^ERROR' /tmp/tb_packet_rx_merge.log; then exit 1; fi
+          # Ring read data is X outside the cycle after a read.
+          iverilog -g2012 -Wall -s tb_bonded_packet_rx_merge -Ptb_bonded_packet_rx_merge.POISON=1 \
+            -o /tmp/tb_packet_rx_merge_poison $F
+          vvp -n /tmp/tb_packet_rx_merge_poison | tee /tmp/tb_packet_rx_merge_poison.log
+          grep -q '^PASS' /tmp/tb_packet_rx_merge_poison.log
+          if grep -q '^ERROR' /tmp/tb_packet_rx_merge_poison.log; then exit 1; fi
+
+      - name: Rerun the RX, endpoint and node regressions with the packet-ring store (RX_STORE_IMPL=1)
+        run: |
+          F="rtl/bonded_async_fifo.sv rtl/bonded_byte_to_phy_word.sv \
+            rtl/bonded_control_frame_rx.sv rtl/bonded_control_frame_tx.sv rtl/bonded_control_manager.sv \
+            rtl/bonded_control_queue.sv rtl/bonded_credit_manager.sv rtl/bonded_lane_frame_arbiter.sv \
+            rtl/bonded_lane_phy_word_bridge.sv rtl/bonded_lane_tx_mux.sv rtl/bonded_packet_rx.sv \
+            rtl/bonded_packet_tx.sv rtl/bonded_phy_8b10b_word_adapter.sv rtl/bonded_phy_word_to_byte.sv \
+            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_two_lane_cdc.sv \
+            rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv rtl/bonded_two_lane_phy_word_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
+            rtl/bonded_two_lane_rx.sv rtl/bonded_two_lane_tx.sv rtl/bonded_wire_rx_demux.sv \
+            rtl/bonded_wire_rx_framer.sv rtl/bonded_wire_rx_lane.sv rtl/bonded_wire_tx_lane.sv"
+          # The simulation-only assertions of the store modules report with
+          # $error, which does not change the exit code of vvp.
+          run_ring() {
+            top=$1; tag=$2; shift 2
+            iverilog -g2012 -Wall -s $top -P$top.RXIMPL=1 "$@" -o /tmp/${top}_ring$tag $F rtl/$top.sv
+            vvp -n /tmp/${top}_ring$tag | tee /tmp/${top}_ring$tag.log
+            grep -q '^PASS' /tmp/${top}_ring$tag.log
+            if grep -q '^ERROR' /tmp/${top}_ring$tag.log; then exit 1; fi
+          }
+          run_ring tb_bonded_two_lane_rx ""
+          run_ring tb_bonded_two_lane_rx_control ""
+          run_ring tb_bonded_lane_map_race ""
+          run_ring tb_bonded_two_lane_endpoint ""
+          run_ring tb_bonded_two_lane_node ""
+          run_ring tb_bonded_two_lane_phy_word_node ""
+          run_ring tb_bonded_two_lane_phy_word_node _2 -Ptb_bonded_two_lane_phy_word_node.SYMBOLS_PER_WORD=2
+          run_ring tb_bonded_two_lane_phy_word_node _8 -Ptb_bonded_two_lane_phy_word_node.SYMBOLS_PER_WORD=8
+          run_ring tb_bonded_gtp_channel_pair ""
+          run_ring tb_bonded_gtp_one_side_reset ""
+          run_ring tb_bonded_gtp_lost_ready ""
+          run_ring tb_bonded_duplicate_remote_lane_id ""
+          run_ring tb_bonded_asymmetric_lane_loss ""
+
+      - name: Compile and run DATA pacing regression with the packet-ring store (RX_STORE_IMPL=1)
+        run: |
+          F="rtl/bonded_async_fifo.sv rtl/bonded_byte_to_phy_word.sv \
+            rtl/bonded_control_frame_rx.sv rtl/bonded_control_frame_tx.sv rtl/bonded_control_manager.sv \
+            rtl/bonded_control_queue.sv rtl/bonded_credit_manager.sv rtl/bonded_lane_frame_arbiter.sv \
+            rtl/bonded_lane_phy_word_bridge.sv rtl/bonded_lane_tx_mux.sv rtl/bonded_packet_rx.sv \
+            rtl/bonded_packet_tx.sv rtl/bonded_phy_8b10b_word_adapter.sv rtl/bonded_phy_word_to_byte.sv \
+            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_two_lane_cdc.sv \
+            rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv rtl/bonded_two_lane_phy_word_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
+            rtl/bonded_two_lane_rx.sv rtl/bonded_two_lane_tx.sv rtl/bonded_wire_rx_demux.sv \
+            rtl/bonded_wire_rx_framer.sv rtl/bonded_wire_rx_lane.sv rtl/bonded_wire_tx_lane.sv \
+            rtl/tb_bonded_tx_pacing.sv"
+          run_pacing() {
+            tag=$1; shift
+            iverilog -g2012 -Wall -s tb_bonded_tx_pacing "$@" -o /tmp/tb_tx_pacing_$tag $F
+            vvp -n /tmp/tb_tx_pacing_$tag | tee /tmp/tb_tx_pacing_$tag.log
+            grep -q '^PASS' /tmp/tb_tx_pacing_$tag.log
+            if grep -q '^ERROR' /tmp/tb_tx_pacing_$tag.log; then exit 1; fi
+          }
+          # The runs of the slot store, with the same bounds.
+          run_pacing ring -Ptb_bonded_tx_pacing.RXIMPL=1
+          run_pacing ring_4k -Ptb_bonded_tx_pacing.RXIMPL=1 -Ptb_bonded_tx_pacing.BEATS=1024 \
+            -Ptb_bonded_tx_pacing.RUN_US=400 -Ptb_bonded_tx_pacing.MIN_MBPS=85.0
+          run_pacing ring_64 -Ptb_bonded_tx_pacing.RXIMPL=1 -Ptb_bonded_tx_pacing.BEATS=16 \
+            -Ptb_bonded_tx_pacing.WIN=8 -Ptb_bonded_tx_pacing.CUP=4 -Ptb_bonded_tx_pacing.ELASTIC=16384
+          run_pacing ring_slow -Ptb_bonded_tx_pacing.RXIMPL=1 -Ptb_bonded_tx_pacing.RX_EVERY=3 \
+            -Ptb_bonded_tx_pacing.MIN_MBPS=32.0 -Ptb_bonded_tx_pacing.MAX_MBPS=34.0
+          # Mixed packet sizes: a lane decoder now stalls for one cycle per
+          # frame, so a large frame no longer holds back the small ones behind
+          # it on its lane.
+          run_pacing ring_mixed -Ptb_bonded_tx_pacing.RXIMPL=1 -Ptb_bonded_tx_pacing.MIXED=1 \
+            -Ptb_bonded_tx_pacing.WIN=8 -Ptb_bonded_tx_pacing.CUP=4 -Ptb_bonded_tx_pacing.ELASTIC=16384 \
+            -Ptb_bonded_tx_pacing.RUN_US=600 -Ptb_bonded_tx_pacing.MIN_MBPS=60.0
+          # The same with a 1 KB elastic FIFO, which the slot store overflows.
+          run_pacing ring_mixed_1k -Ptb_bonded_tx_pacing.RXIMPL=1 -Ptb_bonded_tx_pacing.MIXED=1 \
+            -Ptb_bonded_tx_pacing.WIN=8 -Ptb_bonded_tx_pacing.CUP=4 -Ptb_bonded_tx_pacing.ELASTIC=1024 \
+            -Ptb_bonded_tx_pacing.RUN_US=600 -Ptb_bonded_tx_pacing.MIN_MBPS=60.0
+          # A slot-store node (A) against a packet-ring node (B).
+          run_pacing interop_mixed -Ptb_bonded_tx_pacing.RXIMPL_A=0 -Ptb_bonded_tx_pacing.RXIMPL_B=1 \
+            -Ptb_bonded_tx_pacing.MIXED=1 -Ptb_bonded_tx_pacing.WIN=8 -Ptb_bonded_tx_pacing.CUP=4 \
+            -Ptb_bonded_tx_pacing.ELASTIC=16384 -Ptb_bonded_tx_pacing.RUN_US=600 -Ptb_bonded_tx_pacing.MIN_MBPS=45.0
 
       - name: Compile and run single-lane HELLO re-adoption regression
         run: |
@@ -460,6 +590,8 @@ jobs:
         run: |
           iverilog -g2012 -Wall -s tb_bonded_two_lane_phy_word_node -o /tmp/tb_two_lane_phy_node \
             rtl/bonded_control_manager.sv rtl/bonded_two_lane_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_tx.sv rtl/bonded_two_lane_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_credit_manager.sv rtl/bonded_async_fifo.sv \
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
@@ -476,6 +608,8 @@ jobs:
             -Ptb_bonded_two_lane_phy_word_node.SYMBOLS_PER_WORD=2 \
             -o /tmp/tb_two_lane_phy_node_2 \
             rtl/bonded_control_manager.sv rtl/bonded_two_lane_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_tx.sv rtl/bonded_two_lane_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_credit_manager.sv rtl/bonded_async_fifo.sv \
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
@@ -492,6 +626,8 @@ jobs:
             -Ptb_bonded_two_lane_phy_word_node.SYMBOLS_PER_WORD=8 \
             -o /tmp/tb_two_lane_phy_node_8 \
             rtl/bonded_control_manager.sv rtl/bonded_two_lane_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_tx.sv rtl/bonded_two_lane_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_credit_manager.sv rtl/bonded_async_fifo.sv \
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
@@ -508,6 +644,8 @@ jobs:
         run: |
           iverilog -g2012 -Wall -s tb_bonded_gtp_channel_pair -o /tmp/tb_gtp_channel_pair \
             rtl/bonded_control_manager.sv rtl/bonded_two_lane_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_tx.sv rtl/bonded_two_lane_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_credit_manager.sv rtl/bonded_async_fifo.sv \
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
@@ -526,6 +664,8 @@ jobs:
         run: |
           iverilog -g2012 -Wall -s tb_bonded_gtp_one_side_reset -o /tmp/tb_gtp_one_side_reset \
             rtl/bonded_control_manager.sv rtl/bonded_two_lane_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_tx.sv rtl/bonded_two_lane_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_credit_manager.sv rtl/bonded_async_fifo.sv \
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
@@ -544,6 +684,8 @@ jobs:
         run: |
           iverilog -g2012 -Wall -s tb_bonded_gtp_lost_ready -o /tmp/tb_gtp_lost_ready \
             rtl/bonded_control_manager.sv rtl/bonded_two_lane_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_tx.sv rtl/bonded_two_lane_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_credit_manager.sv rtl/bonded_async_fifo.sv \
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
@@ -570,6 +712,8 @@ jobs:
         run: |
           iverilog -g2012 -Wall -s tb_bonded_duplicate_remote_lane_id -o /tmp/tb_duplicate_lane_id \
             rtl/bonded_control_manager.sv rtl/bonded_two_lane_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_tx.sv rtl/bonded_two_lane_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_credit_manager.sv rtl/bonded_async_fifo.sv \
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
@@ -587,6 +731,8 @@ jobs:
           iverilog -g2012 -Wall -s tb_bonded_lane_map_race -o /tmp/tb_lane_map_race \
             rtl/bonded_wire_rx_lane.sv rtl/bonded_wire_rx_demux.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_async_fifo.sv rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_credit_manager.sv rtl/bonded_two_lane_rx.sv rtl/tb_bonded_lane_map_race.sv
           vvp /tmp/tb_lane_map_race | tee /tmp/tb_lane_map_race.log
           grep -q '^PASS' /tmp/tb_lane_map_race.log
@@ -595,6 +741,8 @@ jobs:
         run: |
           iverilog -g2012 -Wall -s tb_bonded_asymmetric_lane_loss -o /tmp/tb_asymmetric_lane_loss \
             rtl/bonded_control_manager.sv rtl/bonded_two_lane_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_tx.sv rtl/bonded_two_lane_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_credit_manager.sv rtl/bonded_async_fifo.sv \
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \

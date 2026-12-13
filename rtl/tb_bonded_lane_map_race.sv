@@ -14,7 +14,7 @@
 //   - a real duplicate (both lanes stable on one ID) is still flagged;
 //   - the flag clears once a lane relearns its mapping.
 `timescale 1ns/1ps
-module tb_bonded_lane_map_race;
+module tb_bonded_lane_map_race #(parameter integer RXIMPL=0);
     reg bond_clk=0, lane0_clk=0, lane1_clk=0;
     reg bond_rst_n=0, control_rst_n=0;
     always #5 bond_clk=~bond_clk;
@@ -30,7 +30,7 @@ module tb_bonded_lane_map_race;
     wire [7:0] out_data;
     wire [8:0] debug_rx_error_sources;
 
-    bonded_two_lane_rx #(.DYNAMIC_LANE_MAP(1)) dut (
+    bonded_two_lane_rx #(.RX_STORE_IMPL(RXIMPL),.DYNAMIC_LANE_MAP(1)) dut (
         .bond_rst_n(bond_rst_n), .control_rst_n(control_rst_n),
         .expected_session_id(64'h1),
         .session_rx_reset_toggle(1'b0), .session_rx_flush_toggle(1'b0),

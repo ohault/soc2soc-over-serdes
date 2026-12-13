@@ -38,6 +38,12 @@ _BONDED_RTL = (
     "bonded_sync_byte_fifo.sv",
     "bonded_two_lane_cdc.sv",
     "bonded_packet_rx.sv",
+    "bonded_dc_ram.sv",
+    "bonded_packet_ring.sv",
+    "bonded_rx_payload_packer.sv",
+    "bonded_wire_rx_lane_store.sv",
+    "bonded_packet_rx_merge.sv",
+    "bonded_word_to_byte_out.sv",
     "bonded_session_gate.sv",
     "bonded_byte_to_phy_word.sv",
     "bonded_phy_8b10b_word_adapter.sv",
@@ -195,6 +201,8 @@ class AcornBondedSerdes(LiteXModule):
         reorder_window=4,
         credit_update=None,
         rx_elastic_depth=64,
+        rx_store_impl=0,
+        rx_fatal_store_errors=False,
     ):
         # tx_rate: (num, den) DATA pacing in payload bytes per sys cycle, or
         # None. The peer stores received payload at most one byte per cycle
@@ -207,6 +215,15 @@ class AcornBondedSerdes(LiteXModule):
         # most one byte per sys cycle shared by both lanes): the FIFO must hold
         # what the peer may send on that lane meanwhile, i.e. the packets in
         # flight behind it on the same lane.
+        # rx_store_impl: RX payload store (see rtl/bonded_two_lane_rx.sv). 0:
+        # frame buffer per lane and slot store. 1: a packet ring per lane,
+        # written while a frame arrives and merged in packet order; a lane
+        # then stalls for one cycle per frame only. Both use the same grants.
+        # rx_fatal_store_errors: rx_packet_error and rx_credit_error end the
+        # session (see rtl/bonded_two_lane_node.sv) instead of only being
+        # reported.
+        if rx_store_impl not in (0, 1):
+            raise ValueError("rx_store_impl must be 0 or 1")
         self.sink = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
@@ -370,6 +387,8 @@ class AcornBondedSerdes(LiteXModule):
             p_CREDIT_UPDATE_BYTES=credit_update[1] if credit_update else 1,
             p_CREDIT_UPDATE_DELAY_CYCLES=credit_update[2] if credit_update else 0,
             p_RX_PHY_STALLABLE=0,
+            p_RX_STORE_IMPL=rx_store_impl,
+            p_RX_FATAL_STORE_ERRORS=int(bool(rx_fatal_store_errors)),
             p_LOCAL_PEER_ID=peer_id,
             p_EXPECTED_PEER_ID=expected_peer_id,
             p_SESSION_ID=session_id,

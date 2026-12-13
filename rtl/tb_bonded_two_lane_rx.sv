@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // End-to-end two-lane receive test: independent recovered clocks, real wire
 // frame validation, per-lane async FIFOs and global packet reordering.
-module tb_bonded_two_lane_rx;
+module tb_bonded_two_lane_rx #(parameter integer RXIMPL=0);
     reg lane0_clk=0, lane1_clk=0, bond_clk=0;
     always #5 lane0_clk=~lane0_clk;
     always #7 lane1_clk=~lane1_clk;
@@ -24,7 +24,7 @@ module tb_bonded_two_lane_rx;
     wire [63:0] local_byte_limit;
     wire [31:0] local_packet_limit;
 
-    bonded_two_lane_rx #(.FIFO_DEPTH(64),.REORDER_WINDOW(4),.MAX_PACKET_BYTES(64)) dut(.session_active(1'b1),
+    bonded_two_lane_rx #(.RX_STORE_IMPL(RXIMPL),.FIFO_DEPTH(64),.REORDER_WINDOW(4),.MAX_PACKET_BYTES(64)) dut(.session_active(1'b1),
         .bond_rst_n(bond_rst_n),.control_rst_n(bond_rst_n),.expected_session_id(expected_session_id),.session_rx_reset_toggle(1'b0),.session_rx_flush_toggle(1'b0),
         .lane0_clk(lane0_clk),.lane0_rst_n(lane0_rst_n),
         .lane0_valid(lane0_valid),.lane0_ready(lane0_ready),.lane0_data(lane0_data),

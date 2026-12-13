@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 `timescale 1ns/1ps
-module tb_bonded_asymmetric_lane_loss;
+module tb_bonded_asymmetric_lane_loss #(parameter integer RXIMPL=0);
     reg bond_a=0,bond_b=0;
     always #4 bond_a=~bond_a;
     always #4.5 bond_b=~bond_b;
@@ -51,7 +51,7 @@ module tb_bonded_asymmetric_lane_loss;
     wire unused_tx_packet_a,unused_tx_packet_b,unused_rx_packet_a,unused_rx_packet_b;
 
     bonded_two_lane_phy_word_node #(
-        .LANE0_ID(0),.LANE1_ID(1),
+        .RX_STORE_IMPL(RXIMPL),.LANE0_ID(0),.LANE1_ID(1),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd1),
         .EXPECTED_PEER_ID(64'd2),.MAX_PACKET_BYTES(64),.MAX_PAYLOAD(16'd64),
         .PING_INTERVAL_CYCLES(32'd200),.PONG_TIMEOUT_CYCLES(32'd1500)
@@ -83,7 +83,7 @@ module tb_bonded_asymmetric_lane_loss;
     );
 
     bonded_two_lane_phy_word_node #(
-        .LANE0_ID(0),.LANE1_ID(1),
+        .RX_STORE_IMPL(RXIMPL),.LANE0_ID(0),.LANE1_ID(1),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd2),
         .EXPECTED_PEER_ID(64'd1),.MAX_PACKET_BYTES(64),.MAX_PAYLOAD(16'd64),
         .PING_INTERVAL_CYCLES(32'd200),.PONG_TIMEOUT_CYCLES(32'd1500)

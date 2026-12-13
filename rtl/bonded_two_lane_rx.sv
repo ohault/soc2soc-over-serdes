@@ -2,13 +2,41 @@
 // Two-lane end-to-end receive integration:
 // recovered-clock wire decoders -> per-lane async FIFOs -> common-clock
 // global packet reordering -> logical byte stream.
+//
+// RX_STORE_IMPL selects how DATA payload is stored and crosses to the
+// bonding clock:
+//   0  Each lane decoder buffers a whole frame, validates it and replays it
+//      byte by byte through an asynchronous FIFO into the slot store of
+//      bonded_packet_rx. A lane accepts nothing while it replays a frame.
+//   1  Each lane decoder writes the payload as 32-bit words into its own
+//      dual-clock packet ring while the frame arrives, and commits it with a
+//      descriptor only once the frame has passed every check. The bonding
+//      side merges the two descriptor streams on the expected packet
+//      sequence and serializes the words to the byte stream. A lane stalls
+//      for one cycle per frame. This path requires the peer to use
+//      increasing packet sequences on each lane.
+// Both present the same ports, the same grants and the same credit timing.
 module bonded_two_lane_rx #(
     parameter integer FIFO_DEPTH = 64,
     parameter integer REORDER_WINDOW = 4,
     parameter integer MAX_PACKET_BYTES = 4096,
     parameter integer LANE0_ID = 0,
     parameter integer LANE1_ID = 1,
-    parameter integer DYNAMIC_LANE_MAP = 0
+    parameter integer DYNAMIC_LANE_MAP = 0,
+    parameter integer RX_STORE_IMPL = 0,
+    // The parameters below are used with RX_STORE_IMPL = 1 only.
+    // 32-bit words per lane ring, a power of two. A ring must hold all that
+    // the grants let the peer have in flight, as the peer chooses the lane.
+    parameter integer RX_STORE_WORDS = REORDER_WINDOW * ((MAX_PACKET_BYTES + 3) / 4),
+    // Packet and byte grants advertised to the peer.
+    parameter integer RX_CREDIT_PACKETS = REORDER_WINDOW,
+    parameter integer RX_CREDIT_BYTES = REORDER_WINDOW * MAX_PACKET_BYTES,
+    // Bonding-clock descriptor queue per lane, a power of two of at least
+    // 2 x RX_CREDIT_PACKETS.
+    parameter integer RX_DESC_QUEUE_DEPTH = 16,
+    // Longest wait, in bonding-clock cycles, for the expected packet while
+    // the other lane already holds a later one; 0 disables the timer.
+    parameter integer RX_GAP_TIMEOUT_CYCLES = 1000000
 ) (
     input wire bond_rst_n,
     input wire control_rst_n,
@@ -48,9 +76,34 @@ module bonded_two_lane_rx #(
     output wire [8:0] debug_rx_error_sources
 );
     localparam integer CDC_WIDTH = 42;
+    // Grants. The slot store of RX_STORE_IMPL = 0 has one slot per packet of
+    // the window, so its grants cannot be chosen separately.
+    localparam integer CREDIT_PACKETS = (RX_STORE_IMPL != 0) ? RX_CREDIT_PACKETS : REORDER_WINDOW;
+    localparam integer CREDIT_BYTES = (RX_STORE_IMPL != 0) ? RX_CREDIT_BYTES :
+        REORDER_WINDOW * MAX_PACKET_BYTES;
+    // Ring words that the grants can fill: every packet in flight takes
+    // ceil(length/4) words, at most ceil(MAX_PACKET_BYTES/4) each and at most
+    // (granted bytes + 3 per packet)/4 together; one word per packet is
+    // reserved instead of 3/4, which also covers the one-word marker of an
+    // empty packet.
+    localparam integer STORE_WORDS_BY_PACKETS = RX_CREDIT_PACKETS * ((MAX_PACKET_BYTES + 3) / 4);
+    localparam integer STORE_WORDS_BY_BYTES = (RX_CREDIT_BYTES + 4 * RX_CREDIT_PACKETS + 3) / 4;
+    localparam integer STORE_WORDS_NEEDED =
+        (STORE_WORDS_BY_PACKETS < STORE_WORDS_BY_BYTES) ? STORE_WORDS_BY_PACKETS : STORE_WORDS_BY_BYTES;
     initial begin
         if(!DYNAMIC_LANE_MAP && LANE0_ID==LANE1_ID)
             $error("LANE0_ID and LANE1_ID must be distinct");
+        if(RX_STORE_IMPL!=0 && RX_STORE_IMPL!=1)
+            $error("RX_STORE_IMPL must be 0 or 1");
+        if(RX_STORE_IMPL!=0) begin
+            if(RX_STORE_WORDS<4 || (RX_STORE_WORDS & (RX_STORE_WORDS-1))!=0)
+                $error("RX_STORE_WORDS must be a power of two and at least four");
+            if(RX_CREDIT_PACKETS<1 || RX_CREDIT_BYTES<MAX_PACKET_BYTES)
+                $error("the RX grants must cover at least one packet of MAX_PACKET_BYTES");
+            if(STORE_WORDS_NEEDED>RX_STORE_WORDS)
+                $error("RX_STORE_WORDS (%0d) is below what the grants can fill (%0d words)",
+                       RX_STORE_WORDS, STORE_WORDS_NEEDED);
+        end
     end
     wire data0_valid,data0_ready,data0_sop,data0_eop;
     wire [7:0] data0_data;
@@ -89,9 +142,7 @@ module bonded_two_lane_rx #(
     reg lane0_flush_seen;
     wire lane0_flush_pulse = lane0_flush_sync[1] != lane0_flush_seen;
     wire lane0_control_reset = !control_rst_n || !lane0_rst_n || lane0_epoch_pulse || lane0_flush_pulse;
-    wire rx0_valid, rx0_ready, rx0_sop, rx0_eop;
-    wire [7:0] rx0_data;
-    wire [31:0] rx0_packet_seq, rx0_frame_seq, rx0_expected_frame;
+    wire [31:0] rx0_expected_frame;
     wire rx0_frame_pulse;
     wire data1_valid,data1_ready,data1_sop,data1_eop;
     wire [7:0] data1_data;
@@ -119,9 +170,7 @@ module bonded_two_lane_rx #(
     reg lane1_flush_seen;
     wire lane1_flush_pulse = lane1_flush_sync[1] != lane1_flush_seen;
     wire lane1_control_reset = !control_rst_n || !lane1_rst_n || lane1_epoch_pulse || lane1_flush_pulse;
-    wire rx1_valid, rx1_ready, rx1_sop, rx1_eop;
-    wire [7:0] rx1_data;
-    wire [31:0] rx1_packet_seq, rx1_frame_seq, rx1_expected_frame;
+    wire [31:0] rx1_expected_frame;
     wire rx1_frame_pulse;
 
     bonded_wire_rx_demux demux0 (
@@ -143,18 +192,8 @@ module bonded_two_lane_rx #(
         .ctrl_sop(ctrl1_stream_sop),.ctrl_eop(ctrl1_stream_eop),.frame_error(ctrl1_demux_error)
     );
 
-    bonded_wire_rx_lane #(.LANE_ID(LANE0_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane0_decoder (
-        .clk(lane0_clk), .rst(!bond_rst_n || !lane0_rst_n), .relaxed(lane0_relaxed),
-        .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane0_expected_wire_sequence),
-        .expected_lane_id(lane0_expected_lane_id),
-        .in_valid(data0_valid), .in_ready(data0_ready), .in_data(data0_data),
-        .in_sop(data0_sop), .in_eop(data0_eop),
-        .out_valid(rx0_valid), .out_ready(rx0_ready), .out_data(rx0_data),
-        .out_sop(rx0_sop), .out_eop(rx0_eop),
-        .out_packet_sequence(rx0_packet_seq), .out_frame_sequence(rx0_frame_seq),.out_lane_id(rx0_lane_id),
-        .expected_frame_sequence(rx0_expected_frame),
-        .frame_error(lane0_data_frame_error), .frame_valid_pulse(rx0_frame_pulse)
-    );
+    // The DATA decoders lane0_decoder and lane1_decoder are instantiated with
+    // the payload store, below.
     bonded_control_frame_rx #(.LANE_ID(LANE0_ID),.DYNAMIC_LANE_ID(1)) control_decoder0 (
         .clk(lane0_clk),.rst(lane0_control_reset),.relaxed(lane0_relaxed),.expected_session_id(expected_session_id),
         .expected_frame_sequence_override(lane0_expected_wire_sequence),
@@ -168,19 +207,6 @@ module bonded_two_lane_rx #(
         .new_session_hello_pulse(ctrl0_new_session_hello),
         .expected_frame_sequence(ctrl0_expected_seq),
         .frame_valid_pulse(ctrl0_frame_pulse),.frame_error(ctrl0_frame_error)
-    );
-
-    bonded_wire_rx_lane #(.LANE_ID(LANE1_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane1_decoder (
-        .clk(lane1_clk), .rst(!bond_rst_n || !lane1_rst_n), .relaxed(lane1_relaxed),
-        .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane1_expected_wire_sequence),
-        .expected_lane_id(lane1_expected_lane_id),
-        .in_valid(data1_valid), .in_ready(data1_ready), .in_data(data1_data),
-        .in_sop(data1_sop), .in_eop(data1_eop),
-        .out_valid(rx1_valid), .out_ready(rx1_ready), .out_data(rx1_data),
-        .out_sop(rx1_sop), .out_eop(rx1_eop),
-        .out_packet_sequence(rx1_packet_seq), .out_frame_sequence(rx1_frame_seq),.out_lane_id(rx1_lane_id),
-        .expected_frame_sequence(rx1_expected_frame),
-        .frame_error(lane1_data_frame_error), .frame_valid_pulse(rx1_frame_pulse)
     );
     bonded_control_frame_rx #(.LANE_ID(LANE1_ID),.DYNAMIC_LANE_ID(1)) control_decoder1 (
         .clk(lane1_clk),.rst(lane1_control_reset),.relaxed(lane1_relaxed),.expected_session_id(expected_session_id),
@@ -369,40 +395,16 @@ module bonded_two_lane_rx #(
         lane1_map_error, ctrl1_frame_error, ctrl1_demux_error, lane1_data_frame_error,
         lane0_map_error, ctrl0_frame_error, ctrl0_demux_error, lane0_data_frame_error};
 
-    wire cdc0_valid, cdc0_ready, cdc1_valid, cdc1_ready;
-    wire [CDC_WIDTH-1:0] cdc0_data, cdc1_data;
-    bonded_two_lane_cdc #(.DATA_WIDTH(CDC_WIDTH),.FIFO_DEPTH(FIFO_DEPTH)) lane_cdc (
-        .bond_rst_n(bond_rst_n),
-        .lane0_clk(lane0_clk), .lane0_rst_n(lane0_rst_n),
-        .lane0_valid(rx0_valid), .lane0_ready(rx0_ready),
-        .lane0_data({rx0_packet_seq,rx0_eop,rx0_sop,rx0_data}),
-        .lane1_clk(lane1_clk), .lane1_rst_n(lane1_rst_n),
-        .lane1_valid(rx1_valid), .lane1_ready(rx1_ready),
-        .lane1_data({rx1_packet_seq,rx1_eop,rx1_sop,rx1_data}),
-        .bond_clk(bond_clk),
-        .bond_lane0_valid(cdc0_valid), .bond_lane0_ready(cdc0_ready), .bond_lane0_data(cdc0_data),
-        .bond_lane1_valid(cdc1_valid), .bond_lane1_ready(cdc1_ready), .bond_lane1_data(cdc1_data)
-    );
-
-    wire [1:0] reorder_valid = {cdc1_valid,cdc0_valid};
-    wire [1:0] reorder_ready;
-    wire [15:0] reorder_data = {cdc1_data[7:0],cdc0_data[7:0]};
-    wire [1:0] reorder_sop = {cdc1_data[8],cdc0_data[8]};
-    wire [1:0] reorder_eop = {cdc1_data[9],cdc0_data[9]};
-    wire [63:0] reorder_sequence = {cdc1_data[41:10],cdc0_data[41:10]};
-
-    assign cdc0_ready = reorder_ready[0];
-    assign cdc1_ready = reorder_ready[1];
-
     wire packet_accept_valid, packet_consume_valid;
     wire [15:0] packet_accept_bytes, packet_consume_bytes;
     wire [63:0] tx_reserved_bytes, rx_accepted_bytes, rx_consumed_bytes;
     wire [31:0] tx_reserved_packets, rx_accepted_packets, rx_consumed_packets;
     wire rx_accept_ready;
+    wire [31:0] expected_packet_sequence;
 
     bonded_credit_manager #(
-        .INITIAL_RX_BYTES(REORDER_WINDOW * MAX_PACKET_BYTES),
-        .INITIAL_RX_PACKETS(REORDER_WINDOW)
+        .INITIAL_RX_BYTES(CREDIT_BYTES),
+        .INITIAL_RX_PACKETS(CREDIT_PACKETS)
     ) credit_accounting (
         .clk(bond_clk), .rst(!bond_rst_n),
         .tx_reserve_valid(1'b0), .tx_reserve_bytes(16'd0), .tx_reserve_ready(),
@@ -418,19 +420,201 @@ module bonded_two_lane_rx #(
         .credit_error(credit_error)
     );
 
-    bonded_packet_rx #(
-        .LANE_COUNT(2), .WINDOW_SIZE(REORDER_WINDOW),
-        .MAX_PACKET_BYTES(MAX_PACKET_BYTES)
-    ) packet_reorder (
-        .clk(bond_clk), .rst(!bond_rst_n),
-        .lane_valid(reorder_valid), .lane_ready(reorder_ready),
-        .lane_data(reorder_data), .lane_sop(reorder_sop), .lane_eop(reorder_eop),
-        .lane_packet_sequence(reorder_sequence),
-        .out_valid(out_valid), .out_ready(out_ready), .out_data(out_data),
-        .out_sop(out_sop), .out_eop(out_eop),
-        .out_packet_sequence(out_packet_sequence),
-        .expected_packet_sequence(), .packet_error(packet_error),
-        .packet_accept_valid(packet_accept_valid), .packet_accept_bytes(packet_accept_bytes),
-        .packet_consume_valid(packet_consume_valid), .packet_consume_bytes(packet_consume_bytes)
-    );
+    generate
+    if (RX_STORE_IMPL == 0) begin : legacy_store
+        wire rx0_valid, rx0_ready, rx0_sop, rx0_eop;
+        wire [7:0] rx0_data;
+        wire [31:0] rx0_packet_seq, rx0_frame_seq;
+        wire rx1_valid, rx1_ready, rx1_sop, rx1_eop;
+        wire [7:0] rx1_data;
+        wire [31:0] rx1_packet_seq, rx1_frame_seq;
+
+        bonded_wire_rx_lane #(.LANE_ID(LANE0_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane0_decoder (
+            .clk(lane0_clk), .rst(!bond_rst_n || !lane0_rst_n), .relaxed(lane0_relaxed),
+            .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane0_expected_wire_sequence),
+            .expected_lane_id(lane0_expected_lane_id),
+            .in_valid(data0_valid), .in_ready(data0_ready), .in_data(data0_data),
+            .in_sop(data0_sop), .in_eop(data0_eop),
+            .out_valid(rx0_valid), .out_ready(rx0_ready), .out_data(rx0_data),
+            .out_sop(rx0_sop), .out_eop(rx0_eop),
+            .out_packet_sequence(rx0_packet_seq), .out_frame_sequence(rx0_frame_seq),.out_lane_id(rx0_lane_id),
+            .expected_frame_sequence(rx0_expected_frame),
+            .frame_error(lane0_data_frame_error), .frame_valid_pulse(rx0_frame_pulse)
+        );
+        bonded_wire_rx_lane #(.LANE_ID(LANE1_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane1_decoder (
+            .clk(lane1_clk), .rst(!bond_rst_n || !lane1_rst_n), .relaxed(lane1_relaxed),
+            .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane1_expected_wire_sequence),
+            .expected_lane_id(lane1_expected_lane_id),
+            .in_valid(data1_valid), .in_ready(data1_ready), .in_data(data1_data),
+            .in_sop(data1_sop), .in_eop(data1_eop),
+            .out_valid(rx1_valid), .out_ready(rx1_ready), .out_data(rx1_data),
+            .out_sop(rx1_sop), .out_eop(rx1_eop),
+            .out_packet_sequence(rx1_packet_seq), .out_frame_sequence(rx1_frame_seq),.out_lane_id(rx1_lane_id),
+            .expected_frame_sequence(rx1_expected_frame),
+            .frame_error(lane1_data_frame_error), .frame_valid_pulse(rx1_frame_pulse)
+        );
+
+        wire cdc0_valid, cdc0_ready, cdc1_valid, cdc1_ready;
+        wire [CDC_WIDTH-1:0] cdc0_data, cdc1_data;
+        bonded_two_lane_cdc #(.DATA_WIDTH(CDC_WIDTH),.FIFO_DEPTH(FIFO_DEPTH)) lane_cdc (
+            .bond_rst_n(bond_rst_n),
+            .lane0_clk(lane0_clk), .lane0_rst_n(lane0_rst_n),
+            .lane0_valid(rx0_valid), .lane0_ready(rx0_ready),
+            .lane0_data({rx0_packet_seq,rx0_eop,rx0_sop,rx0_data}),
+            .lane1_clk(lane1_clk), .lane1_rst_n(lane1_rst_n),
+            .lane1_valid(rx1_valid), .lane1_ready(rx1_ready),
+            .lane1_data({rx1_packet_seq,rx1_eop,rx1_sop,rx1_data}),
+            .bond_clk(bond_clk),
+            .bond_lane0_valid(cdc0_valid), .bond_lane0_ready(cdc0_ready), .bond_lane0_data(cdc0_data),
+            .bond_lane1_valid(cdc1_valid), .bond_lane1_ready(cdc1_ready), .bond_lane1_data(cdc1_data)
+        );
+
+        wire [1:0] reorder_valid = {cdc1_valid,cdc0_valid};
+        wire [1:0] reorder_ready;
+        wire [15:0] reorder_data = {cdc1_data[7:0],cdc0_data[7:0]};
+        wire [1:0] reorder_sop = {cdc1_data[8],cdc0_data[8]};
+        wire [1:0] reorder_eop = {cdc1_data[9],cdc0_data[9]};
+        wire [63:0] reorder_sequence = {cdc1_data[41:10],cdc0_data[41:10]};
+
+        assign cdc0_ready = reorder_ready[0];
+        assign cdc1_ready = reorder_ready[1];
+
+        bonded_packet_rx #(
+            .LANE_COUNT(2), .WINDOW_SIZE(REORDER_WINDOW),
+            .MAX_PACKET_BYTES(MAX_PACKET_BYTES)
+        ) packet_reorder (
+            .clk(bond_clk), .rst(!bond_rst_n),
+            .lane_valid(reorder_valid), .lane_ready(reorder_ready),
+            .lane_data(reorder_data), .lane_sop(reorder_sop), .lane_eop(reorder_eop),
+            .lane_packet_sequence(reorder_sequence),
+            .out_valid(out_valid), .out_ready(out_ready), .out_data(out_data),
+            .out_sop(out_sop), .out_eop(out_eop),
+            .out_packet_sequence(out_packet_sequence),
+            .expected_packet_sequence(expected_packet_sequence), .packet_error(packet_error),
+            .packet_accept_valid(packet_accept_valid), .packet_accept_bytes(packet_accept_bytes),
+            .packet_consume_valid(packet_consume_valid), .packet_consume_bytes(packet_consume_bytes)
+        );
+    end else begin : ring_store
+        // Decoder, packer and both sides of a ring share one reset, as the
+        // decoder and its asynchronous FIFO do in the other store. The merge
+        // is reset by bond_rst_n alone: whoever resets a lane must also
+        // assert bond_rst_n, as bonded_two_lane_endpoint does (a lane reset
+        // drops its session gate), because the descriptors the merge holds
+        // are void once a ring is reset.
+        wire lane0_store_rst_n = bond_rst_n && lane0_rst_n;
+        wire lane1_store_rst_n = bond_rst_n && lane1_rst_n;
+
+        wire pl0_clear, pl0_valid, pl0_last, pl0_empty;
+        wire [7:0] pl0_data;
+        wire ring0_wr_en, ring0_abort, ring0_commit, ring0_commit_ready;
+        wire [31:0] ring0_wr_data;
+        wire [44:0] ring0_desc;
+        wire desc0_valid, desc0_ready, ring0_rd_en;
+        wire [44:0] desc0_data;
+        wire [31:0] ring0_rd_data;
+
+        wire pl1_clear, pl1_valid, pl1_last, pl1_empty;
+        wire [7:0] pl1_data;
+        wire ring1_wr_en, ring1_abort, ring1_commit, ring1_commit_ready;
+        wire [31:0] ring1_wr_data;
+        wire [44:0] ring1_desc;
+        wire desc1_valid, desc1_ready, ring1_rd_en;
+        wire [44:0] desc1_data;
+        wire [31:0] ring1_rd_data;
+
+        bonded_wire_rx_lane_store #(.LANE_ID(LANE0_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane0_decoder (
+            .clk(lane0_clk), .rst(!lane0_store_rst_n), .relaxed(lane0_relaxed),
+            .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane0_expected_wire_sequence),
+            .expected_lane_id(lane0_expected_lane_id),
+            .in_valid(data0_valid), .in_ready(data0_ready), .in_data(data0_data),
+            .in_sop(data0_sop), .in_eop(data0_eop),
+            .out_lane_id(rx0_lane_id), .expected_frame_sequence(rx0_expected_frame),
+            .frame_error(lane0_data_frame_error), .frame_valid_pulse(rx0_frame_pulse),
+            .pl_clear(pl0_clear), .pl_valid(pl0_valid), .pl_data(pl0_data),
+            .pl_last(pl0_last), .pl_empty(pl0_empty),
+            .ring_abort(ring0_abort), .ring_commit(ring0_commit), .ring_desc(ring0_desc),
+            .ring_commit_ready(ring0_commit_ready)
+        );
+        bonded_rx_payload_packer lane0_packer (
+            .clk(lane0_clk), .rst(!lane0_store_rst_n), .clear(pl0_clear),
+            .in_valid(pl0_valid), .in_data({8'h00,pl0_data}), .in_keep(2'b01),
+            .in_last(pl0_last), .in_empty(pl0_empty),
+            .wr_en(ring0_wr_en), .wr_data(ring0_wr_data)
+        );
+        bonded_packet_ring #(.DATA_WIDTH(32),.RING_WORDS(RX_STORE_WORDS),.DESC_WIDTH(45)) lane0_ring (
+            .wr_clk(lane0_clk), .wr_rst_n(lane0_store_rst_n),
+            .wr_en(ring0_wr_en), .wr_data(ring0_wr_data),
+            .wr_abort(ring0_abort), .wr_commit(ring0_commit), .wr_desc(ring0_desc),
+            .wr_commit_ready(ring0_commit_ready), .wr_overflowed(),
+            .rd_clk(bond_clk), .rd_rst_n(lane0_store_rst_n),
+            .rd_en(ring0_rd_en), .rd_data(ring0_rd_data),
+            .desc_valid(desc0_valid), .desc_ready(desc0_ready), .desc_data(desc0_data)
+        );
+
+        bonded_wire_rx_lane_store #(.LANE_ID(LANE1_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane1_decoder (
+            .clk(lane1_clk), .rst(!lane1_store_rst_n), .relaxed(lane1_relaxed),
+            .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane1_expected_wire_sequence),
+            .expected_lane_id(lane1_expected_lane_id),
+            .in_valid(data1_valid), .in_ready(data1_ready), .in_data(data1_data),
+            .in_sop(data1_sop), .in_eop(data1_eop),
+            .out_lane_id(rx1_lane_id), .expected_frame_sequence(rx1_expected_frame),
+            .frame_error(lane1_data_frame_error), .frame_valid_pulse(rx1_frame_pulse),
+            .pl_clear(pl1_clear), .pl_valid(pl1_valid), .pl_data(pl1_data),
+            .pl_last(pl1_last), .pl_empty(pl1_empty),
+            .ring_abort(ring1_abort), .ring_commit(ring1_commit), .ring_desc(ring1_desc),
+            .ring_commit_ready(ring1_commit_ready)
+        );
+        bonded_rx_payload_packer lane1_packer (
+            .clk(lane1_clk), .rst(!lane1_store_rst_n), .clear(pl1_clear),
+            .in_valid(pl1_valid), .in_data({8'h00,pl1_data}), .in_keep(2'b01),
+            .in_last(pl1_last), .in_empty(pl1_empty),
+            .wr_en(ring1_wr_en), .wr_data(ring1_wr_data)
+        );
+        bonded_packet_ring #(.DATA_WIDTH(32),.RING_WORDS(RX_STORE_WORDS),.DESC_WIDTH(45)) lane1_ring (
+            .wr_clk(lane1_clk), .wr_rst_n(lane1_store_rst_n),
+            .wr_en(ring1_wr_en), .wr_data(ring1_wr_data),
+            .wr_abort(ring1_abort), .wr_commit(ring1_commit), .wr_desc(ring1_desc),
+            .wr_commit_ready(ring1_commit_ready), .wr_overflowed(),
+            .rd_clk(bond_clk), .rd_rst_n(lane1_store_rst_n),
+            .rd_en(ring1_rd_en), .rd_data(ring1_rd_data),
+            .desc_valid(desc1_valid), .desc_ready(desc1_ready), .desc_data(desc1_data)
+        );
+
+        wire word_valid, word_ready, word_sop, word_eop;
+        wire [31:0] word_data, word_packet_sequence;
+        wire [3:0] word_keep;
+        wire [12:0] word_packet_bytes, out_packet_bytes;
+        wire [7:0] packet_error_cause;
+        bonded_packet_rx_merge #(
+            .MAX_PACKET_BYTES(MAX_PACKET_BYTES), .RX_CREDIT_PACKETS(RX_CREDIT_PACKETS),
+            .RX_DESC_QUEUE_DEPTH(RX_DESC_QUEUE_DEPTH),
+            .RX_GAP_TIMEOUT_CYCLES(RX_GAP_TIMEOUT_CYCLES)
+        ) packet_merge (
+            .clk(bond_clk), .rst(!bond_rst_n),
+            .lane0_desc_valid(desc0_valid), .lane0_desc_ready(desc0_ready), .lane0_desc_data(desc0_data),
+            .lane0_ring_rd_en(ring0_rd_en), .lane0_ring_rd_data(ring0_rd_data),
+            .lane1_desc_valid(desc1_valid), .lane1_desc_ready(desc1_ready), .lane1_desc_data(desc1_data),
+            .lane1_ring_rd_en(ring1_rd_en), .lane1_ring_rd_data(ring1_rd_data),
+            .out_valid(word_valid), .out_ready(word_ready), .out_data(word_data),
+            .out_keep(word_keep), .out_sop(word_sop), .out_eop(word_eop),
+            .out_packet_sequence(word_packet_sequence), .out_packet_bytes(word_packet_bytes),
+            .expected_packet_sequence(expected_packet_sequence), .packet_error(packet_error),
+            .packet_accept_valid(packet_accept_valid), .packet_accept_bytes(packet_accept_bytes),
+            .packet_error_cause(packet_error_cause)
+        );
+        bonded_word_to_byte_out byte_out (
+            .clk(bond_clk), .rst(!bond_rst_n),
+            .in_valid(word_valid), .in_ready(word_ready), .in_data(word_data),
+            .in_keep(word_keep), .in_sop(word_sop), .in_eop(word_eop),
+            .in_packet_sequence(word_packet_sequence), .in_packet_bytes(word_packet_bytes),
+            .out_valid(out_valid), .out_ready(out_ready), .out_data(out_data),
+            .out_sop(out_sop), .out_eop(out_eop),
+            .out_packet_sequence(out_packet_sequence), .out_packet_bytes(out_packet_bytes)
+        );
+        // The grant returns when the application takes the last byte, as
+        // with the slot store.
+        assign packet_consume_valid = out_valid && out_ready && out_eop;
+        assign packet_consume_bytes = {3'b000, out_packet_bytes};
+    end
+    endgenerate
 endmodule

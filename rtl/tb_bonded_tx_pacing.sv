@@ -23,7 +23,11 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     parameter integer MIXED=0,
     // Per-lane RX elastic FIFO (bytes): it must absorb what arrives on a lane
     // while its decoder outputs a validated frame (see bonded_wire_rx_lane).
-    parameter integer ELASTIC=64);
+    parameter integer ELASTIC=64,
+    // RX payload store of both nodes (RX_STORE_IMPL of bonded_two_lane_rx), or
+    // of each node: RXIMPL_A=0 with RXIMPL_B=1 joins a slot-store node and a
+    // packet-ring node.
+    parameter integer RXIMPL=0, parameter integer RXIMPL_A=RXIMPL, parameter integer RXIMPL_B=RXIMPL);
     defparam node_a.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     defparam node_b.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     reg bond_a=0,bond_b=0,a_tx0=0,a_tx1=0,b_tx0=0,b_tx1=0;
@@ -59,9 +63,9 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     wire a_rxv,b_rxv,a_rxv_rdy,b_rxv_rdy; wire [7:0] a_rxd,b_rxd; wire a_rxs,a_rxe,b_rxs,b_rxe; wire [31:0] a_seq,b_seq;
     wire a_txr,b_txr; wire a0r,a1r,b0r,b1r;
 
-`define NODE(N,PEER,EXP,BCLK,BRST,TXRST,TX0,TX1,RX0,RX1,Q0,Q1,UP0,UP1,R0,R1,ACT,FLT,CR,TPE,RPE,PTX,PRX,TFE,RFE,RXV,RXD,RXS,RXE,SEQ,TXR,T0V,T0D,T0C,T1V,T1D,T1C,RR0,RR1,GV,GD,GS,GE) \
+`define NODE(N,IMPL,PEER,EXP,BCLK,BRST,TXRST,TX0,TX1,RX0,RX1,Q0,Q1,UP0,UP1,R0,R1,ACT,FLT,CR,TPE,RPE,PTX,PRX,TFE,RFE,RXV,RXD,RXS,RXE,SEQ,TXR,T0V,T0D,T0C,T1V,T1D,T1C,RR0,RR1,GV,GD,GS,GE) \
     bonded_two_lane_phy_word_node #(.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2), \
-        .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(FIFO),.RX_PHY_STALLABLE(0), \
+        .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(FIFO),.RX_PHY_STALLABLE(0),.RX_STORE_IMPL(IMPL), \
         .LOCAL_PEER_ID(PEER),.EXPECTED_PEER_ID(EXP),.SESSION_ID(64'd1),.PROFILE_ID(16'd1), \
         .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.REORDER_WINDOW(WIN),.RX_ELASTIC_DEPTH(ELASTIC),.CREDIT_UPDATE_PACKETS(CUP),.CREDIT_UPDATE_BYTES(CUP==1 ? 1 : CUP*1024), \
         .CREDIT_UPDATE_DELAY_CYCLES(CUP==1 ? 0 : 2000),.TX_RATE_NUM(NUM),.TX_RATE_DEN(DEN),.TX_RATE_BURST_BYTES(BURST),.TX_RATE_PACKET_OVERHEAD_BYTES(OVH)) N ( \
@@ -80,8 +84,8 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
         .lane0_phy_tx_error(PTX[0]),.lane1_phy_tx_error(PTX[1]),.lane0_phy_rx_error(PRX[0]),.lane1_phy_rx_error(PRX[1]), \
         .lane0_tx_frame_error(TFE[0]),.lane1_tx_frame_error(TFE[1]),.lane0_rx_frame_error(RFE[0]),.lane1_rx_frame_error(RFE[1]));
 
-    `NODE(node_a,64'd1,64'd2,bond_a,bond_rst_n_a,tx_rst_n_a,a_tx0,a_tx1,a_rx0,a_rx1,rxq_a0,rxq_a1,up_a0,up_a1,r_a0,r_a1,act_a,flt_a,cr_a,tpe_a,rpe_a,ptx_a,prx_a,tfe_a,rfe_a,a_rxv,a_rxd,a_rxs,a_rxe,a_seq,a_txr,a0_txv,a0_txd,a0_txc,a1_txv,a1_txd,a1_txc,a0r,a1r,ga_v,ga_d,ga_s,ga_e)
-    `NODE(node_b,64'd2,64'd1,bond_b,bond_rst_n_b,tx_rst_n_b,b_tx0,b_tx1,b_rx0,b_rx1,rxq_b0,rxq_b1,up_b0,up_b1,r_b0,r_b1,act_b,flt_b,cr_b,tpe_b,rpe_b,ptx_b,prx_b,tfe_b,rfe_b,b_rxv,b_rxd,b_rxs,b_rxe,b_seq,b_txr,b0_txv,b0_txd,b0_txc,b1_txv,b1_txd,b1_txc,b0r,b1r,gb_v,gb_d,gb_s,gb_e)
+    `NODE(node_a,RXIMPL_A,64'd1,64'd2,bond_a,bond_rst_n_a,tx_rst_n_a,a_tx0,a_tx1,a_rx0,a_rx1,rxq_a0,rxq_a1,up_a0,up_a1,r_a0,r_a1,act_a,flt_a,cr_a,tpe_a,rpe_a,ptx_a,prx_a,tfe_a,rfe_a,a_rxv,a_rxd,a_rxs,a_rxe,a_seq,a_txr,a0_txv,a0_txd,a0_txc,a1_txv,a1_txd,a1_txc,a0r,a1r,ga_v,ga_d,ga_s,ga_e)
+    `NODE(node_b,RXIMPL_B,64'd2,64'd1,bond_b,bond_rst_n_b,tx_rst_n_b,b_tx0,b_tx1,b_rx0,b_rx1,rxq_b0,rxq_b1,up_b0,up_b1,r_b0,r_b1,act_b,flt_b,cr_b,tpe_b,rpe_b,ptx_b,prx_b,tfe_b,rfe_b,b_rxv,b_rxd,b_rxs,b_rxe,b_seq,b_txr,b0_txv,b0_txd,b0_txc,b1_txv,b1_txd,b1_txc,b0r,b1r,gb_v,gb_d,gb_s,gb_e)
 
 
     // Back-to-back 64-byte packets (16 x 32-bit beats) once the session is up.
@@ -111,6 +115,15 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     always @(posedge a_tx1) if(a1_txc!=2'b11) da1=da1+1;
     always @(posedge b_tx0) if(b0_txc!=2'b11) db0=db0+1;
     always @(posedge b_tx1) if(b1_txc!=2'b11) db1=db1+1;
+
+    // High-water mark of each RX elastic FIFO (storage array plus output
+    // register), sampled in its lane clock.
+`define ELASTIC_FILL(F) ((((F.wr_ptr - F.rd_ptr) & (2*ELASTIC-1)) + F.out_reg_valid) + 0)
+    integer ehw_a0=0, ehw_a1=0, ehw_b0=0, ehw_b1=0;
+    always @(posedge a_rx0) if(`ELASTIC_FILL(node_a.node.lane0_rx_elastic) > ehw_a0) ehw_a0 = `ELASTIC_FILL(node_a.node.lane0_rx_elastic);
+    always @(posedge a_rx1) if(`ELASTIC_FILL(node_a.node.lane1_rx_elastic) > ehw_a1) ehw_a1 = `ELASTIC_FILL(node_a.node.lane1_rx_elastic);
+    always @(posedge b_rx0) if(`ELASTIC_FILL(node_b.node.lane0_rx_elastic) > ehw_b0) ehw_b0 = `ELASTIC_FILL(node_b.node.lane0_rx_elastic);
+    always @(posedge b_rx1) if(`ELASTIC_FILL(node_b.node.lane1_rx_elastic) > ehw_b1) ehw_b1 = `ELASTIC_FILL(node_b.node.lane1_rx_elastic);
 
     task report; begin
         $display("%8.1f us A: act=%0d flt=%0d ptx=%b prx=%b tfe=%b rfe=%b cr=%0d | B: act=%0d flt=%0d ptx=%b prx=%b tfe=%b rfe=%b cr=%0d | pkts A tx=%0d rx=%0d B tx=%0d rx=%0d",
@@ -155,6 +168,8 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
             NUM, DEN, mbps_ab, mbps_ba, bad);
         else $display("pacing %0d/%0d, %0d-byte packets: A->B %0.1f MB/s, B->A %0.1f MB/s, %0d byte mismatches",
             NUM, DEN, BEATS*4, mbps_ab, mbps_ba, bad);
+        $display("RX store A=%0d B=%0d, elastic FIFO high-water mark of %0d bytes: A lanes %0d/%0d, B lanes %0d/%0d",
+            RXIMPL_A, RXIMPL_B, ELASTIC, ehw_a0, ehw_a1, ehw_b0, ehw_b1);
         if(bad!=0) $fatal(1,"FAIL: received data mismatch");
         if(mbps_ab<MIN_MBPS || mbps_ba<MIN_MBPS || mbps_ab>MAX_MBPS || mbps_ba>MAX_MBPS)
             $fatal(1,"FAIL: throughput outside %0.1f..%0.1f MB/s", MIN_MBPS, MAX_MBPS);

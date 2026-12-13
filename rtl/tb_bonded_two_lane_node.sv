@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 // SPDX-License-Identifier: BSD-2-Clause
-module tb_bonded_two_lane_node;
+module tb_bonded_two_lane_node #(parameter integer RXIMPL=0);
  reg bond_a=0,bond_b=0;
  always #4 bond_a=~bond_a;
  always #4.5 bond_b=~bond_b;
@@ -53,7 +53,7 @@ module tb_bonded_two_lane_node;
  wire active_a,active_b,fault_a,fault_b,credit_a,credit_b;
  wire txerr_a,txerr_b,rxerr_a,rxerr_b;
  wire a0te,a1te,b0te,b1te,a0re,a1re,b0re,b1re;
- bonded_two_lane_node #(.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
+ bonded_two_lane_node #(.RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
   .REORDER_WINDOW(4),.MAX_PACKET_BYTES(64),.SESSION_ID(64'h123456789abcdef0),
   .LOCAL_PEER_ID(64'd1),.EXPECTED_PEER_ID(64'd2),.MAX_PAYLOAD(16'd64),
   .PING_INTERVAL_CYCLES(32'd1000000),.PONG_TIMEOUT_CYCLES(32'd3000000)) node_a(
@@ -67,7 +67,7 @@ module tb_bonded_two_lane_node;
   .session_active(active_a),.control_fault(fault_a),.rx_credit_error(credit_a),
   .tx_packet_error(txerr_a),.rx_packet_error(rxerr_a),
   .lane0_tx_frame_error(a0te),.lane1_tx_frame_error(a1te),.lane0_rx_frame_error(a0re),.lane1_rx_frame_error(a1re));
- bonded_two_lane_node #(.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
+ bonded_two_lane_node #(.RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
   .REORDER_WINDOW(4),.MAX_PACKET_BYTES(64),.SESSION_ID(64'h123456789abcdef0),
   .LOCAL_PEER_ID(64'd2),.EXPECTED_PEER_ID(64'd1),.MAX_PAYLOAD(16'd64),
   .PING_INTERVAL_CYCLES(32'd1000000),.PONG_TIMEOUT_CYCLES(32'd3000000)) node_b(
@@ -83,10 +83,10 @@ module tb_bonded_two_lane_node;
   .lane0_tx_frame_error(b0te),.lane1_tx_frame_error(b1te),.lane0_rx_frame_error(b0re),.lane1_rx_frame_error(b1re));
  integer got=0,cycles=0,data_frames_lane0=0,data_frames_lane1=0;
  always @(posedge b_rx0)
-  if(node_b.endpoint.rx_path.lane0_decoder.frame_valid_pulse)
+  if(node_b.endpoint.rx_path.rx0_frame_pulse)
    data_frames_lane0=data_frames_lane0+1;
  always @(posedge b_rx1)
-  if(node_b.endpoint.rx_path.lane1_decoder.frame_valid_pulse)
+  if(node_b.endpoint.rx_path.rx1_frame_pulse)
    data_frames_lane1=data_frames_lane1+1;
  always @(posedge bond_b) if(brxv) begin
   case(got)

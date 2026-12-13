@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 `timescale 1ns/1ps
-module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4);
+module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4, parameter integer RXIMPL=0);
     localparam integer PHY_DATA_WIDTH=SYMBOLS_PER_WORD*8;
     localparam integer PHY_CTRL_WIDTH=SYMBOLS_PER_WORD;
     localparam integer PHY_FIFO_WIDTH=PHY_DATA_WIDTH+PHY_CTRL_WIDTH;
@@ -81,7 +81,7 @@ module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4);
     always @(posedge b0rxerr) b0rxerr_seen=1;
 
     bonded_two_lane_phy_word_node #(
-        .DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
+        .RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
         .REORDER_WINDOW(4),.MAX_PACKET_BYTES(64),.SYMBOLS_PER_WORD(SYMBOLS_PER_WORD),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd1),
         .EXPECTED_PEER_ID(64'd2),.MAX_PAYLOAD(16'd64),
@@ -113,7 +113,7 @@ module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4);
     );
 
     bonded_two_lane_phy_word_node #(
-        .DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
+        .RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
         .REORDER_WINDOW(4),.MAX_PACKET_BYTES(64),.SYMBOLS_PER_WORD(SYMBOLS_PER_WORD),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd2),
         .EXPECTED_PEER_ID(64'd1),.MAX_PAYLOAD(16'd64),
@@ -155,11 +155,40 @@ module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4);
     integer expected_count=0,got=0,cycles=0,packet_number=0;
     integer lane0_data_frames=0,lane1_data_frames=0;
     always @(posedge b_rx0)
-        if(node_b.node.endpoint.rx_path.lane0_decoder.frame_valid_pulse)
+        if(node_b.node.endpoint.rx_path.rx0_frame_pulse)
             lane0_data_frames<=lane0_data_frames+1;
     always @(posedge b_rx1)
-        if(node_b.node.endpoint.rx_path.lane1_decoder.frame_valid_pulse)
+        if(node_b.node.endpoint.rx_path.rx1_frame_pulse)
             lane1_data_frames<=lane1_data_frames+1;
+
+    // Failure diagnostics of node B's payload store, which depends on RXIMPL.
+    generate
+    if(RXIMPL==0) begin : store_diag
+        task show;
+            begin
+                $display("diag reorder expected=%0d slot_valid=%b filling=%b lane_active=%b lane_drop=%b counts=%0d/%0d",
+                    node_b.node.endpoint.rx_path.legacy_store.packet_reorder.expected_packet_sequence,
+                    node_b.node.endpoint.rx_path.legacy_store.packet_reorder.slot_valid,
+                    node_b.node.endpoint.rx_path.legacy_store.packet_reorder.slot_filling,
+                    node_b.node.endpoint.rx_path.legacy_store.packet_reorder.lane_active,
+                    node_b.node.endpoint.rx_path.legacy_store.packet_reorder.lane_drop,
+                    node_b.node.endpoint.rx_path.legacy_store.packet_reorder.lane_count[0],
+                    node_b.node.endpoint.rx_path.legacy_store.packet_reorder.lane_count[1]);
+            end
+        endtask
+    end else begin : store_diag
+        task show;
+            begin
+                $display("diag merge expected=%0d error cause=%b queue heads valid=%b/%b state=%0d",
+                    node_b.node.endpoint.rx_path.ring_store.packet_merge.expected_packet_sequence,
+                    node_b.node.endpoint.rx_path.ring_store.packet_merge.packet_error_cause,
+                    node_b.node.endpoint.rx_path.ring_store.packet_merge.q0_valid,
+                    node_b.node.endpoint.rx_path.ring_store.packet_merge.q1_valid,
+                    node_b.node.endpoint.rx_path.ring_store.packet_merge.state);
+            end
+        endtask
+    end
+    endgenerate
 
     always @(posedge bond_b) begin
         if(!bond_rst_n) begin
@@ -347,8 +376,8 @@ module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4);
                  node_a.node.endpoint.tx_path.credit_accounting.tx_reserved_bytes,
                  node_a.node.endpoint.tx_path.credit_accounting.tx_reserved_packets);
         $display("packet reorder expected=%0d error=%b; B lane frame errors=%b/%b PHY RX errors=%b/%b",
-                 node_b.node.endpoint.rx_path.packet_reorder.expected_packet_sequence,
-                 node_b.node.endpoint.rx_path.packet_reorder.packet_error,
+                 node_b.node.endpoint.rx_path.expected_packet_sequence,
+                 node_b.node.endpoint.rx_path.packet_error,
                  b0rf,b1rf,b0rxerr,b1rxerr);
         if(got!=expected_count || reverse_got!=reverse_expected_count || lane0_data_frames!=4 || lane1_data_frames!=4 ||
            fault_a || fault_b || credit_a || credit_b ||
@@ -358,14 +387,7 @@ module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4);
             begin
                 $display("diag active=%b/%b fault=%b/%b credit=%b/%b txerr=%b/%b rxerr=%b/%b",
                     active_a,active_b,fault_a,fault_b,credit_a,credit_b,txerr_a,txerr_b,rxerr_a,rxerr_b);
-                $display("diag reorder expected=%0d slot_valid=%b filling=%b lane_active=%b lane_drop=%b counts=%0d/%0d",
-                    node_b.node.endpoint.rx_path.packet_reorder.expected_packet_sequence,
-                    node_b.node.endpoint.rx_path.packet_reorder.slot_valid,
-                    node_b.node.endpoint.rx_path.packet_reorder.slot_filling,
-                    node_b.node.endpoint.rx_path.packet_reorder.lane_active,
-                    node_b.node.endpoint.rx_path.packet_reorder.lane_drop,
-                    node_b.node.endpoint.rx_path.packet_reorder.lane_count[0],
-                    node_b.node.endpoint.rx_path.packet_reorder.lane_count[1]);
+                store_diag.show;
                 $display("diag lane frames tx=%0d/%0d rx_expected=%0d/%0d frame_errors=%b%b%b%b",
                     node_a.node.endpoint.tx_path.lane0_frame_sequence,
                     node_a.node.endpoint.tx_path.lane1_frame_sequence,

@@ -32,7 +32,16 @@ module bonded_two_lane_phy_word_node #(
     parameter integer TX_RATE_NUM=0,
     parameter integer TX_RATE_DEN=1,
     parameter integer TX_RATE_BURST_BYTES=64,
-    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES=0
+    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES=0,
+    // RX payload store (see bonded_two_lane_rx) and whether its errors end
+    // the session (see bonded_two_lane_node).
+    parameter integer RX_STORE_IMPL=0,
+    parameter integer RX_STORE_WORDS=REORDER_WINDOW*((MAX_PACKET_BYTES+3)/4),
+    parameter integer RX_CREDIT_PACKETS=REORDER_WINDOW,
+    parameter integer RX_CREDIT_BYTES=REORDER_WINDOW*MAX_PACKET_BYTES,
+    parameter integer RX_DESC_QUEUE_DEPTH=16,
+    parameter integer RX_GAP_TIMEOUT_CYCLES=1000000,
+    parameter integer RX_FATAL_STORE_ERRORS=0
 ) (
     input wire bond_clk,input wire bond_rst_n,
     input wire lane0_up,input wire lane1_up,
@@ -104,7 +113,12 @@ module bonded_two_lane_phy_word_node #(
         .CREDIT_UPDATE_DELAY_CYCLES(CREDIT_UPDATE_DELAY_CYCLES),
         .TX_RATE_NUM(TX_RATE_NUM),.TX_RATE_DEN(TX_RATE_DEN),
         .TX_RATE_BURST_BYTES(TX_RATE_BURST_BYTES),
-        .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES)
+        .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES),
+        .RX_STORE_IMPL(RX_STORE_IMPL),.RX_STORE_WORDS(RX_STORE_WORDS),
+        .RX_CREDIT_PACKETS(RX_CREDIT_PACKETS),.RX_CREDIT_BYTES(RX_CREDIT_BYTES),
+        .RX_DESC_QUEUE_DEPTH(RX_DESC_QUEUE_DEPTH),
+        .RX_GAP_TIMEOUT_CYCLES(RX_GAP_TIMEOUT_CYCLES),
+        .RX_FATAL_STORE_ERRORS(RX_FATAL_STORE_ERRORS)
     ) node (
         .bond_clk(bond_clk),.bond_rst_n(bond_rst_n),
         .lane0_up(lane0_up && !lane0_phy_tx_error),

@@ -28,7 +28,18 @@ module bonded_two_lane_node #(
     parameter integer TX_RATE_NUM=0,
     parameter integer TX_RATE_DEN=1,
     parameter integer TX_RATE_BURST_BYTES=64,
-    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES=0
+    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES=0,
+    // RX payload store (see bonded_two_lane_rx); 0 is the slot store, 1 the
+    // per-lane packet rings, which the other RX_* parameters size.
+    parameter integer RX_STORE_IMPL=0,
+    parameter integer RX_STORE_WORDS=REORDER_WINDOW*((MAX_PACKET_BYTES+3)/4),
+    parameter integer RX_CREDIT_PACKETS=REORDER_WINDOW,
+    parameter integer RX_CREDIT_BYTES=REORDER_WINDOW*MAX_PACKET_BYTES,
+    parameter integer RX_DESC_QUEUE_DEPTH=16,
+    parameter integer RX_GAP_TIMEOUT_CYCLES=1000000,
+    // 1: rx_packet_error and rx_credit_error end the session, like a lane
+    // error. 0: they are only reported, and delivery stops on rx_packet_error.
+    parameter integer RX_FATAL_STORE_ERRORS=0
 ) (
     input wire bond_clk,
     input wire bond_rst_n,
@@ -101,7 +112,18 @@ module bonded_two_lane_node #(
             lane_tx_error_sync2<=lane_tx_error_sync1;
         end
     end
-    wire [1:0] lane_up=lane_up_sync2 & ~lane_rx_error_sync2 & ~lane_tx_error_sync2;
+    // A receive-store error cannot be repaired within the session: the
+    // packet it concerns is never delivered. With RX_FATAL_STORE_ERRORS it
+    // takes both lanes down for the control manager, which ends the session.
+    // Both flags are bonding-clock registers that the session drop clears
+    // through the datapath reset, so the lanes come back by themselves.
+    reg store_fault_q;
+    always @(posedge bond_clk or negedge bond_rst_n) begin
+        if(!bond_rst_n) store_fault_q<=1'b0;
+        else store_fault_q<=session_active && (rx_packet_error || rx_credit_error);
+    end
+    wire [1:0] store_fault_mask=(RX_FATAL_STORE_ERRORS!=0) ? {2{store_fault_q}} : 2'b00;
+    wire [1:0] lane_up=lane_up_sync2 & ~lane_rx_error_sync2 & ~lane_tx_error_sync2 & ~store_fault_mask;
 
     // A session drop flushes both the recovered RX streams and each
     // independent TX lane encoder/packer. Use one toggle per transition so
@@ -229,7 +251,11 @@ module bonded_two_lane_node #(
         .LANE0_ID(LANE0_ID),.LANE1_ID(LANE1_ID),.DYNAMIC_LANE_MAP(1),
         .TX_RATE_NUM(TX_RATE_NUM),.TX_RATE_DEN(TX_RATE_DEN),
         .TX_RATE_BURST_BYTES(TX_RATE_BURST_BYTES),
-        .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES)
+        .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES),
+        .RX_STORE_IMPL(RX_STORE_IMPL),.RX_STORE_WORDS(RX_STORE_WORDS),
+        .RX_CREDIT_PACKETS(RX_CREDIT_PACKETS),.RX_CREDIT_BYTES(RX_CREDIT_BYTES),
+        .RX_DESC_QUEUE_DEPTH(RX_DESC_QUEUE_DEPTH),
+        .RX_GAP_TIMEOUT_CYCLES(RX_GAP_TIMEOUT_CYCLES)
     ) endpoint (
         .bond_clk(bond_clk),.bond_rst_n(bond_rst_n),
         .control_tx_rst_n(control_tx_rst_n),.session_rx_reset_toggle(session_rx_reset_toggle),

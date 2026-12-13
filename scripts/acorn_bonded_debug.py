@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 """Debug build of the bonded Acorn target (acorn_bonded.py).
 
-Same gateware and arguments, plus read-only CSRs:
+Same gateware and arguments (including --rx-store-impl and
+--rx-fatal-store-errors), plus read-only CSRs:
 - main_dbg_flags: node error flags that bond_status does not report
   (TX/RX frame errors, credit and packet errors, session, fault, tester error);
 - main_dbg{0,1}_*: per-lane GTP word counters: TX words carrying data, TX words

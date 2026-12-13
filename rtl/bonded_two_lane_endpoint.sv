@@ -16,7 +16,15 @@ module bonded_two_lane_endpoint #(
     parameter integer TX_RATE_NUM = 0,
     parameter integer TX_RATE_DEN = 1,
     parameter integer TX_RATE_BURST_BYTES = 64,
-    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES = 0
+    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES = 0,
+    // RX payload store (see bonded_two_lane_rx); 0 is the slot store, 1 the
+    // per-lane packet rings, which the other RX_* parameters size.
+    parameter integer RX_STORE_IMPL = 0,
+    parameter integer RX_STORE_WORDS = REORDER_WINDOW * ((MAX_PACKET_BYTES + 3) / 4),
+    parameter integer RX_CREDIT_PACKETS = REORDER_WINDOW,
+    parameter integer RX_CREDIT_BYTES = REORDER_WINDOW * MAX_PACKET_BYTES,
+    parameter integer RX_DESC_QUEUE_DEPTH = 16,
+    parameter integer RX_GAP_TIMEOUT_CYCLES = 1000000
 ) (
     input wire bond_clk,
     input wire bond_rst_n,
@@ -136,7 +144,11 @@ module bonded_two_lane_endpoint #(
         .FIFO_DEPTH(RX_FIFO_DEPTH), .REORDER_WINDOW(REORDER_WINDOW),
         .MAX_PACKET_BYTES(MAX_PACKET_BYTES),
         .LANE0_ID(LANE0_ID), .LANE1_ID(LANE1_ID),
-        .DYNAMIC_LANE_MAP(DYNAMIC_LANE_MAP)
+        .DYNAMIC_LANE_MAP(DYNAMIC_LANE_MAP),
+        .RX_STORE_IMPL(RX_STORE_IMPL), .RX_STORE_WORDS(RX_STORE_WORDS),
+        .RX_CREDIT_PACKETS(RX_CREDIT_PACKETS), .RX_CREDIT_BYTES(RX_CREDIT_BYTES),
+        .RX_DESC_QUEUE_DEPTH(RX_DESC_QUEUE_DEPTH),
+        .RX_GAP_TIMEOUT_CYCLES(RX_GAP_TIMEOUT_CYCLES)
     ) rx_path (
         .bond_rst_n(datapath_rst_n), .control_rst_n(bond_rst_n), .expected_session_id(rx_expected_session_id),
         .session_rx_reset_toggle(session_rx_reset_toggle),

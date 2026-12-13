@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Two endpoint full-duplex loopback over two independent lanes per direction.
 // TX and peer RX clocks are intentionally unrelated.
-module tb_bonded_two_lane_endpoint;
+module tb_bonded_two_lane_endpoint #(parameter integer RXIMPL=0);
     reg bond_a=0,bond_b=0;
     always #4 bond_a=~bond_a;
     always #4.5 bond_b=~bond_b;
@@ -59,7 +59,7 @@ module tb_bonded_two_lane_endpoint;
     wire ate,at0err,at1err,are0,are1,arerr;
     wire bte,bt0err,bt1err,bre0,bre1,brerr;
 
-    bonded_two_lane_endpoint #(.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
+    bonded_two_lane_endpoint #(.RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
         .REORDER_WINDOW(4),.MAX_PACKET_BYTES(64)) endpoint_a (
         .bond_clk(bond_a),.bond_rst_n(rst_n),.control_tx_rst_n(rst_n),.session_rx_reset_toggle(1'b0),.session_rx_flush_toggle(1'b0),.tx_session_id(64'hA11CE),
         .rx_expected_session_id(64'hB0B),.remote_byte_limit(b_local_bytes),.remote_packet_limit(b_local_packets),
@@ -82,7 +82,7 @@ module tb_bonded_two_lane_endpoint;
         .lane0_tx_frame_sequence(at0seq),.lane1_tx_frame_sequence(at1seq)
     );
 
-    bonded_two_lane_endpoint #(.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
+    bonded_two_lane_endpoint #(.RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
         .REORDER_WINDOW(4),.MAX_PACKET_BYTES(64)) endpoint_b (
         .bond_clk(bond_b),.bond_rst_n(rst_n),.control_tx_rst_n(rst_n),.session_rx_reset_toggle(1'b0),.session_rx_flush_toggle(1'b0),.tx_session_id(64'hB0B),
         .rx_expected_session_id(64'hA11CE),.remote_byte_limit(a_local_bytes),.remote_packet_limit(a_local_packets),
