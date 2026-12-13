@@ -204,11 +204,20 @@ module bonded_two_lane_rx #(
     wire bond_epoch_pulse = session_rx_reset_toggle != bond_epoch_seen;
     wire bond_flush_pulse = session_rx_flush_toggle != bond_flush_seen;
     wire bond_control_reset = bond_epoch_pulse || bond_flush_pulse;
-    always @(posedge bond_clk or negedge control_rst_n) begin
-        if(!control_rst_n) begin bond_epoch_seen<=1'b0;bond_flush_seen<=1'b0;end
+    // bonded_async_fifo must see both resets together. The lane-side pulses
+    // come a few lane-clock cycles after the bonding-clock pulse (through
+    // their synchronizers), and a CONTROL message written in between would
+    // leave the write pointer behind the read pointer: the read side would
+    // then deliver entries that were never written. Hold the read side in
+    // reset well past the lane-side pulses.
+    reg [3:0] bond_control_reset_hold;
+    wire bond_control_rd_reset = bond_control_reset || bond_control_reset_hold!=0;    always @(posedge bond_clk or negedge control_rst_n) begin
+        if(!control_rst_n) begin bond_epoch_seen<=1'b0;bond_flush_seen<=1'b0;bond_control_reset_hold<=0;end
         else begin
             if(bond_epoch_pulse) bond_epoch_seen<=session_rx_reset_toggle;
             if(bond_flush_pulse) bond_flush_seen<=session_rx_flush_toggle;
+            if(bond_control_reset) bond_control_reset_hold<=4'hf;
+            else if(bond_control_reset_hold!=0) bond_control_reset_hold<=bond_control_reset_hold-1'b1;
         end
     end
 
@@ -218,14 +227,14 @@ module bonded_two_lane_rx #(
         .wr_clk(lane0_clk),.wr_rst_n(control_rst_n && lane0_rst_n && !lane0_epoch_pulse && !lane0_flush_pulse),
         .wr_valid(ctrl0_message_valid),.wr_ready(ctrl0_message_ready),
         .wr_data({1'b0,ctrl0_received_session_id,ctrl0_message_length,ctrl0_message_body}),
-        .rd_clk(bond_clk),.rd_rst_n(control_rst_n && !bond_control_reset),
+        .rd_clk(bond_clk),.rd_rst_n(control_rst_n && !bond_control_rd_reset),
         .rd_valid(ctrl0_cdc_valid),.rd_ready(ctrl0_cdc_ready),.rd_data(ctrl0_cdc_data)
     );
     bonded_async_fifo #(.DATA_WIDTH(279),.DEPTH(FIFO_DEPTH)) control_cdc1 (
         .wr_clk(lane1_clk),.wr_rst_n(control_rst_n && lane1_rst_n && !lane1_epoch_pulse && !lane1_flush_pulse),
         .wr_valid(ctrl1_message_valid),.wr_ready(ctrl1_message_ready),
         .wr_data({1'b1,ctrl1_received_session_id,ctrl1_message_length,ctrl1_message_body}),
-        .rd_clk(bond_clk),.rd_rst_n(control_rst_n && !bond_epoch_pulse),
+        .rd_clk(bond_clk),.rd_rst_n(control_rst_n && !bond_control_rd_reset),
         .rd_valid(ctrl1_cdc_valid),.rd_ready(ctrl1_cdc_ready),.rd_data(ctrl1_cdc_data)
     );
     reg control_rr;
