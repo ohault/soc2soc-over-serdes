@@ -88,6 +88,10 @@ class BondedAcornSoC(SoC2SoC):
             rx_fifo_depth=rx_fifo_depth,
             qpll=self.qpll,
             tx_rate=(tx_rate_percent, 100) if tx_rate_percent else None,
+            # 8 packets in flight, CREDIT every 4 packets / 4 KB / 20 us: one
+            # CREDIT per small packet, sent on both lanes, saturates the lanes.
+            reorder_window=8,
+            credit_update=(4, 4096, 2000),
         )
 
         # Generate and verify fixed-size bidirectional DATA packets after

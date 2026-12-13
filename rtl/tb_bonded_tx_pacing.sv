@@ -12,7 +12,12 @@
 // must be received, and each direction must carry 80 to 90 MB/s.
 module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64, parameter integer RUN_US=200,
     parameter integer BEATS=64, parameter integer NUM=90, parameter integer DEN=100, parameter integer BURST=64,
-    parameter integer OVH=0, parameter real MIN_MBPS=80.0, parameter real MAX_MBPS=91.0);
+    parameter integer OVH=0, parameter real MIN_MBPS=80.0, parameter real MAX_MBPS=91.0,
+    // The receiving application accepts one byte every RX_EVERY bonding cycles.
+    parameter integer RX_EVERY=1,
+    // Receive window (packets in flight) and CREDIT batching (every CUP
+    // packets, CUP KB or 20 us; CUP=1 advertises every change).
+    parameter integer WIN=4, parameter integer CUP=1);
     defparam node_a.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     defparam node_b.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     reg bond_a=0,bond_b=0,a_tx0=0,a_tx1=0,b_tx0=0,b_tx1=0;
@@ -45,14 +50,15 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
 
     wire act_a,act_b,flt_a,flt_b,cr_a,cr_b,tpe_a,tpe_b,rpe_a,rpe_b;
     wire [1:0] ptx_a,ptx_b,prx_a,prx_b,tfe_a,tfe_b,rfe_a,rfe_b;
-    wire a_rxv,b_rxv; wire [7:0] a_rxd,b_rxd; wire a_rxs,a_rxe,b_rxs,b_rxe; wire [31:0] a_seq,b_seq;
+    wire a_rxv,b_rxv,a_rxv_rdy,b_rxv_rdy; wire [7:0] a_rxd,b_rxd; wire a_rxs,a_rxe,b_rxs,b_rxe; wire [31:0] a_seq,b_seq;
     wire a_txr,b_txr; wire a0r,a1r,b0r,b1r;
 
 `define NODE(N,PEER,EXP,BCLK,BRST,TXRST,TX0,TX1,RX0,RX1,Q0,Q1,UP0,UP1,R0,R1,ACT,FLT,CR,TPE,RPE,PTX,PRX,TFE,RFE,RXV,RXD,RXS,RXE,SEQ,TXR,T0V,T0D,T0C,T1V,T1D,T1C,RR0,RR1,GV,GD,GS,GE) \
     bonded_two_lane_phy_word_node #(.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2), \
         .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(FIFO),.RX_PHY_STALLABLE(0), \
         .LOCAL_PEER_ID(PEER),.EXPECTED_PEER_ID(EXP),.SESSION_ID(64'd1),.PROFILE_ID(16'd1), \
-        .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.TX_RATE_NUM(NUM),.TX_RATE_DEN(DEN),.TX_RATE_BURST_BYTES(BURST),.TX_RATE_PACKET_OVERHEAD_BYTES(OVH)) N ( \
+        .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.REORDER_WINDOW(WIN),.CREDIT_UPDATE_PACKETS(CUP),.CREDIT_UPDATE_BYTES(CUP==1 ? 1 : CUP*1024), \
+        .CREDIT_UPDATE_DELAY_CYCLES(CUP==1 ? 0 : 2000),.TX_RATE_NUM(NUM),.TX_RATE_DEN(DEN),.TX_RATE_BURST_BYTES(BURST),.TX_RATE_PACKET_OVERHEAD_BYTES(OVH)) N ( \
         .bond_clk(BCLK),.bond_rst_n(BRST),.lane0_up(UP0),.lane1_up(UP1), \
         .lane0_tx_clk(TX0),.lane0_tx_rst_n(TXRST),.lane0_phy_tx_valid(T0V),.lane0_phy_tx_ready(1'b1), \
         .lane0_phy_tx_data(T0D),.lane0_phy_tx_ctrl(T0C), \
@@ -63,7 +69,7 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
         .lane1_rx_clk(RX1),.lane1_rx_rst_n(TXRST & Q1),.lane1_phy_rx_valid(1'b1),.lane1_phy_rx_ready(RR1), \
         .lane1_phy_rx_data(R1[15:0]),.lane1_phy_rx_ctrl(R1[17:16]), \
         .tx_valid(GV),.tx_ready(TXR),.tx_data(GD),.tx_keep(4'hf),.tx_sop(GS),.tx_eop(GE), \
-        .rx_valid(RXV),.rx_ready(1'b1),.rx_data(RXD),.rx_sop(RXS),.rx_eop(RXE),.rx_packet_sequence(SEQ), \
+        .rx_valid(RXV),.rx_ready(RXV``_rdy),.rx_data(RXD),.rx_sop(RXS),.rx_eop(RXE),.rx_packet_sequence(SEQ), \
         .session_active(ACT),.control_fault(FLT),.rx_credit_error(CR),.tx_packet_error(TPE),.rx_packet_error(RPE), \
         .lane0_phy_tx_error(PTX[0]),.lane1_phy_tx_error(PTX[1]),.lane0_phy_rx_error(PRX[0]),.lane1_phy_rx_error(PRX[1]), \
         .lane0_tx_frame_error(TFE[0]),.lane1_tx_frame_error(TFE[1]),.lane0_rx_frame_error(RFE[0]),.lane1_rx_frame_error(RFE[1]));
@@ -78,8 +84,14 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     wire ga_s=(ba==0), ga_e=(ba==BEATS-1), gb_s=(bb==0), gb_e=(bb==BEATS-1);
     always @(posedge bond_a) if(gapa>0) gapa<=gapa-1; else if(ga_v && a_txr) begin ba<=(ba==BEATS-1)?0:ba+1; ca<=ca+1; if(ba==BEATS-1) begin pa=pa+1; gapa<=GAP; end end
     always @(posedge bond_b) if(gapb>0) gapb<=gapb-1; else if(gb_v && b_txr) begin bb<=(bb==BEATS-1)?0:bb+1; cb<=cb+1; if(bb==BEATS-1) begin pb=pb+1; gapb<=GAP; end end
-    always @(posedge bond_a) if(a_rxv && a_rxe) ra=ra+1;
-    always @(posedge bond_b) if(b_rxv && b_rxe) rb=rb+1;
+    // Slow receiving application: ready one cycle out of RX_EVERY.
+    integer rxc_a=0, rxc_b=0;
+    always @(posedge bond_a) rxc_a <= (rxc_a==RX_EVERY-1) ? 0 : rxc_a+1;
+    always @(posedge bond_b) rxc_b <= (rxc_b==RX_EVERY-1) ? 0 : rxc_b+1;
+    assign a_rxv_rdy = (rxc_a==0), b_rxv_rdy = (rxc_b==0);
+    wire a_rx_fire = a_rxv && a_rxv_rdy, b_rx_fire = b_rxv && b_rxv_rdy;
+    always @(posedge bond_a) if(a_rx_fire && a_rxe) ra=ra+1;
+    always @(posedge bond_b) if(b_rx_fire && b_rxe) rb=rb+1;
     // Count control-ish activity on each wire: words with a data symbol.
     integer da0=0,da1=0,db0=0,db1=0;
     always @(posedge a_tx0) if(a0_txc!=2'b11) da0=da0+1;
@@ -94,13 +106,13 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
 
     // Received bytes are checked against the sent counter pattern.
     reg [31:0] ea=0, eb=0; reg [1:0] ia=0, ib=0; integer bad=0, na=0, nb=0;
-    always @(posedge bond_a) if(a_rxv) na=na+1;
-    always @(posedge bond_b) if(b_rxv) nb=nb+1;
-    always @(posedge bond_a) if(a_rxv) begin
+    always @(posedge bond_a) if(a_rx_fire) na=na+1;
+    always @(posedge bond_b) if(b_rx_fire) nb=nb+1;
+    always @(posedge bond_a) if(a_rx_fire) begin
         if(a_rxd!==eb[ia*8 +: 8]) bad=bad+1;
         ia<=ia+1; if(ia==3) eb<=eb+1;
     end
-    always @(posedge bond_b) if(b_rxv) begin
+    always @(posedge bond_b) if(b_rx_fire) begin
         if(b_rxd!==ea[ib*8 +: 8]) bad=bad+1;
         ib<=ib+1; if(ib==3) ea<=ea+1;
     end

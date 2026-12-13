@@ -12,7 +12,16 @@ module bonded_control_manager #(
     parameter [31:0] PONG_TIMEOUT_CYCLES = 32'd300000000,
     // HELLO/READY are resent at this interval until the session is
     // established: a frame sent before the peer's receiver is up is lost.
-    parameter [31:0] HELLO_RETRY_CYCLES = 32'd1000000
+    parameter [31:0] HELLO_RETRY_CYCLES = 32'd1000000,
+    // CREDIT updates: once established, advertise new receive limits when
+    // at least CREDIT_UPDATE_PACKETS packets or CREDIT_UPDATE_BYTES bytes have
+    // been freed since the last advertisement, or when a smaller update has
+    // waited CREDIT_UPDATE_DELAY_CYCLES. CONTROL frames go out on both lanes,
+    // so one update per small packet can take most of the lanes' bandwidth.
+    // The defaults advertise every change at once.
+    parameter [31:0] CREDIT_UPDATE_PACKETS = 32'd1,
+    parameter [63:0] CREDIT_UPDATE_BYTES = 64'd1,
+    parameter [31:0] CREDIT_UPDATE_DELAY_CYCLES = 32'd0
 ) (
     input wire clk,
     input wire rst,
@@ -64,6 +73,14 @@ module bonded_control_manager #(
     reg [31:0] restart_age;
     reg [31:0] hello_retry_age;
     reg [31:0] confirm_age;
+    reg [31:0] credit_age;
+    wire [31:0] credit_pending_packets = local_packet_limit - last_advertised_packets;
+    wire [63:0] credit_pending_bytes = local_byte_limit - last_advertised_bytes;
+    wire credit_changed = credit_pending_packets!=0 || credit_pending_bytes!=0;
+    wire credit_due = credit_changed &&
+        (credit_pending_packets>=CREDIT_UPDATE_PACKETS ||
+         credit_pending_bytes>=CREDIT_UPDATE_BYTES ||
+         credit_age>=CREDIT_UPDATE_DELAY_CYCLES);
     wire tx_handshake = tx_pending && ctrl_tx_ready;
     wire rx_handshake = ctrl_rx_valid && ctrl_rx_ready;
     wire [7:0] rx_opcode = ctrl_rx_body[207:200];
@@ -188,7 +205,10 @@ module bonded_control_manager #(
             session_changed<=0;session_initiated<=0;restart_pending<=0;restart_age<=0;
             hello_retry_age<=0;
             peer_confirmed<=0;confirm_age<=0;
+            credit_age<=0;
         end else begin
+            if(!credit_changed) credit_age<=0;
+            else if(credit_age<CREDIT_UPDATE_DELAY_CYCLES) credit_age<=credit_age+1'b1;
             session_changed<=1'b0;
             session_initiated<=1'b0;
             if(all_lanes_up) was_all_lanes_up<=1;
@@ -396,9 +416,7 @@ module bonded_control_manager #(
                     queue_ready();
                 else if(session_established && !peer_confirmed && confirm_age==0) queue_credit();
                 else if(pong_pending && !pong_queued) queue_pong(pong_nonce);
-                else if(session_established &&
-                        (local_byte_limit!=last_advertised_bytes ||
-                         local_packet_limit!=last_advertised_packets)) queue_credit();
+                else if(session_established && credit_due) queue_credit();
                 else if(session_established && !ping_pending && !ping_queued &&
                         ping_interval_age>=PING_INTERVAL_CYCLES) queue_ping();
             end

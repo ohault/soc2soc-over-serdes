@@ -192,10 +192,15 @@ class AcornBondedSerdes(LiteXModule):
         rx_fifo_depth=16,
         qpll=None,
         tx_rate=None,
+        reorder_window=4,
+        credit_update=None,
     ):
         # tx_rate: (num, den) DATA pacing in payload bytes per sys cycle, or
         # None. The peer stores received payload at most one byte per cycle
         # and its GTP RX cannot be stalled (see rtl/bonded_two_lane_tx.sv).
+        # reorder_window: receive slots, i.e. packets in flight (power of 2).
+        # credit_update: (packets, bytes, delay_cycles) CREDIT batching, or None
+        # to advertise every change (see rtl/bonded_control_manager.sv).
         self.sink = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
@@ -353,6 +358,10 @@ class AcornBondedSerdes(LiteXModule):
             p_PHY_RX_FIFO_DEPTH=rx_fifo_depth,
             p_TX_RATE_NUM=tx_rate[0] if tx_rate else 0,
             p_TX_RATE_DEN=tx_rate[1] if tx_rate else 1,
+            p_REORDER_WINDOW=reorder_window,
+            p_CREDIT_UPDATE_PACKETS=credit_update[0] if credit_update else 1,
+            p_CREDIT_UPDATE_BYTES=credit_update[1] if credit_update else 1,
+            p_CREDIT_UPDATE_DELAY_CYCLES=credit_update[2] if credit_update else 0,
             p_RX_PHY_STALLABLE=0,
             p_LOCAL_PEER_ID=peer_id,
             p_EXPECTED_PEER_ID=expected_peer_id,

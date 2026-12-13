@@ -23,6 +23,11 @@ module bonded_two_lane_phy_word_node #(
     parameter [15:0] MAX_PAYLOAD=MAX_PACKET_BYTES,
     parameter [31:0] PING_INTERVAL_CYCLES=32'd100000000,
     parameter [31:0] PONG_TIMEOUT_CYCLES=32'd300000000,
+    // CREDIT update batching (see bonded_control_manager); the defaults
+    // advertise every change at once.
+    parameter [31:0] CREDIT_UPDATE_PACKETS=32'd1,
+    parameter [63:0] CREDIT_UPDATE_BYTES=64'd1,
+    parameter [31:0] CREDIT_UPDATE_DELAY_CYCLES=32'd0,
     // DATA pacing (see bonded_two_lane_tx); TX_RATE_NUM=0 disables it.
     parameter integer TX_RATE_NUM=0,
     parameter integer TX_RATE_DEN=1,
@@ -95,6 +100,8 @@ module bonded_two_lane_phy_word_node #(
         .EXPECTED_PEER_ID(EXPECTED_PEER_ID),.PROFILE_ID(PROFILE_ID),
         .MAX_PAYLOAD(MAX_PAYLOAD),.PING_INTERVAL_CYCLES(PING_INTERVAL_CYCLES),
         .PONG_TIMEOUT_CYCLES(PONG_TIMEOUT_CYCLES),
+        .CREDIT_UPDATE_PACKETS(CREDIT_UPDATE_PACKETS),.CREDIT_UPDATE_BYTES(CREDIT_UPDATE_BYTES),
+        .CREDIT_UPDATE_DELAY_CYCLES(CREDIT_UPDATE_DELAY_CYCLES),
         .TX_RATE_NUM(TX_RATE_NUM),.TX_RATE_DEN(TX_RATE_DEN),
         .TX_RATE_BURST_BYTES(TX_RATE_BURST_BYTES),
         .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES)

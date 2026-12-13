@@ -364,6 +364,19 @@ jobs:
             -Ptb_bonded_tx_pacing.RUN_US=400 -Ptb_bonded_tx_pacing.MIN_MBPS=85.0 -o /tmp/tb_tx_pacing_4k $F
           vvp -n /tmp/tb_tx_pacing_4k | tee /tmp/tb_tx_pacing_4k.log
           grep -q '^PASS' /tmp/tb_tx_pacing_4k.log
+          # 64-byte packets with the Acorn receive settings: 8 packets in flight
+          # and CREDIT batched every 4 packets (one CREDIT per packet, sent on
+          # both lanes, saturates them and overflows the PHY RX FIFO).
+          iverilog -g2012 -Wall -s tb_bonded_tx_pacing -Ptb_bonded_tx_pacing.BEATS=16 \
+            -Ptb_bonded_tx_pacing.WIN=8 -Ptb_bonded_tx_pacing.CUP=4 -o /tmp/tb_tx_pacing_64 $F
+          vvp -n /tmp/tb_tx_pacing_64 | tee /tmp/tb_tx_pacing_64.log
+          grep -q '^PASS' /tmp/tb_tx_pacing_64.log
+          # Slow receiving application (one byte every 3 cycles): credits hold
+          # the sender at the reading rate.
+          iverilog -g2012 -Wall -s tb_bonded_tx_pacing -Ptb_bonded_tx_pacing.RX_EVERY=3 \
+            -Ptb_bonded_tx_pacing.MIN_MBPS=32.0 -Ptb_bonded_tx_pacing.MAX_MBPS=34.0 -o /tmp/tb_tx_pacing_slow $F
+          vvp -n /tmp/tb_tx_pacing_slow | tee /tmp/tb_tx_pacing_slow.log
+          grep -q '^PASS' /tmp/tb_tx_pacing_slow.log
 
       - name: Compile and run single-lane HELLO re-adoption regression
         run: |

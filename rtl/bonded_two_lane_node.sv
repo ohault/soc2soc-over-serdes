@@ -19,6 +19,11 @@ module bonded_two_lane_node #(
     parameter [31:0] RESTART_BACKOFF_CYCLES=32'd64,
     parameter [31:0] PING_INTERVAL_CYCLES=32'd100000000,
     parameter [31:0] PONG_TIMEOUT_CYCLES=32'd300000000,
+    // CREDIT update batching (see bonded_control_manager); the defaults
+    // advertise every change at once.
+    parameter [31:0] CREDIT_UPDATE_PACKETS=32'd1,
+    parameter [63:0] CREDIT_UPDATE_BYTES=64'd1,
+    parameter [31:0] CREDIT_UPDATE_DELAY_CYCLES=32'd0,
     // DATA pacing (see bonded_two_lane_tx); TX_RATE_NUM=0 disables it.
     parameter integer TX_RATE_NUM=0,
     parameter integer TX_RATE_DEN=1,
@@ -200,7 +205,9 @@ module bonded_two_lane_node #(
         .PROFILE_ID(PROFILE_ID),.MAX_PAYLOAD(MAX_PAYLOAD),
         .INITIAL_SESSION_ID(SESSION_ID),.RESTART_BACKOFF_CYCLES(RESTART_BACKOFF_CYCLES),
         .PING_INTERVAL_CYCLES(PING_INTERVAL_CYCLES),
-        .PONG_TIMEOUT_CYCLES(PONG_TIMEOUT_CYCLES)
+        .PONG_TIMEOUT_CYCLES(PONG_TIMEOUT_CYCLES),
+        .CREDIT_UPDATE_PACKETS(CREDIT_UPDATE_PACKETS),.CREDIT_UPDATE_BYTES(CREDIT_UPDATE_BYTES),
+        .CREDIT_UPDATE_DELAY_CYCLES(CREDIT_UPDATE_DELAY_CYCLES)
     ) control_manager (
         .clk(bond_clk),.rst(!bond_rst_n),.lane_up(lane_up),
         .ctrl_rx_valid(ctrl_rx_valid),.ctrl_rx_ready(ctrl_rx_ready),
