@@ -159,8 +159,11 @@ Acorn-like nodes over GTP-like lanes, back-to-back packets, before the change:
 (`--tx-rate-percent`), and the tester now sends back to back (`--tester-gap=0`) with a configurable
 packet size (`--tester-packet-bytes`). `rtl/tb_bonded_tx_pacing.sv` (CI) checks 256-byte packets at
 full offered load: 89.9 MB/s per direction without error with pacing, session drop 1 us after
-traffic starts without it. In simulation, 4 KB packets reach only 41 to 55 MB/s: the single packet
-buffer of the scheduler cannot fill one packet while it sends the previous one.
+traffic starts without it. 4 KB packets were limited to ~72 MB/s by the scheduler's single packet
+buffer (it stopped collecting while sending); `rtl/bonded_packet_tx.sv` now has two (`PACKET_SLOTS`),
+and 4 KB packets reach the pacing rate (89.8 MB/s in simulation). Earlier figures of 41 to 55 MB/s for
+4 KB packets were a measurement artefact: the window started before the first large packet had
+reached the receiver's output.
 
 Hardware (debug images, A: WNS +0.155 / +0.069 ns, B: WNS +0.289 / +0.430 ns for 64 / 256-byte
 packets), back-to-back traffic, 300 s each:
@@ -169,6 +172,7 @@ packets), back-to-back traffic, 300 s each:
 |--------|---------------|------------------|--------|
 | 64 bytes | 61.1 MB/s (955 k pkt/s) | 286 M | none |
 | 256 bytes | 90.0 MB/s (352 k pkt/s) | 105 M | none |
+| 4096 bytes (two-slot scheduler, A: WNS +0.023 ns, B: +0.360 ns) | 90.0 MB/s (22.0 k pkt/s) | 6.6 M | none |
 
 No tester, frame, PHY or credit error, no session drop and no RX error source in either run (previous
 soak: 51 MB/s with 64-byte packets and an idle gap). `test_bonded_acorn.py monitor` now allows the
