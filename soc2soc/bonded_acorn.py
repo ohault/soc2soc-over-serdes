@@ -191,7 +191,11 @@ class AcornBondedSerdes(LiteXModule):
         rx_polarities=(1, 1),
         rx_fifo_depth=16,
         qpll=None,
+        tx_rate=None,
     ):
+        # tx_rate: (num, den) DATA pacing in payload bytes per sys cycle, or
+        # None. The peer stores received payload at most one byte per cycle
+        # and its GTP RX cannot be stalled (see rtl/bonded_two_lane_tx.sv).
         self.sink = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
@@ -347,6 +351,8 @@ class AcornBondedSerdes(LiteXModule):
             p_SYMBOLS_PER_WORD=2,
             p_PHY_DATA_BYTES_PER_WORD=1,
             p_PHY_RX_FIFO_DEPTH=rx_fifo_depth,
+            p_TX_RATE_NUM=tx_rate[0] if tx_rate else 0,
+            p_TX_RATE_DEN=tx_rate[1] if tx_rate else 1,
             p_RX_PHY_STALLABLE=0,
             p_LOCAL_PEER_ID=peer_id,
             p_EXPECTED_PEER_ID=expected_peer_id,

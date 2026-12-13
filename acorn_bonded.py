@@ -34,13 +34,19 @@ class BondedAcornSoC(SoC2SoC):
         max_payload=4096,
         sfp_polarities=SFP_POLARITIES,
         rx_fifo_depth=64,
-        tester_gap=112,
+        tester_gap=0,
+        tester_packet_bytes=64,
+        tx_rate_percent=90,
         **kwargs,
     ):
         if not (64 <= max_payload <= 4096):
             raise ValueError("max_payload must be between 64 and the v0 maximum of 4096 bytes")
         if rx_fifo_depth < 2 or (rx_fifo_depth & (rx_fifo_depth - 1)):
             raise ValueError("rx_fifo_depth must be a power of two >= 2")
+        if tester_packet_bytes > max_payload:
+            raise ValueError("tester_packet_bytes must not exceed max_payload")
+        if not (0 <= tx_rate_percent <= 100):
+            raise ValueError("tx_rate_percent must be between 0 (no pacing) and 100")
         if not (0 < session_id < (1 << 64)):
             raise ValueError("session_id must be a non-zero unsigned 64-bit value")
         if peer_id == expected_peer_id:
@@ -81,6 +87,7 @@ class BondedAcornSoC(SoC2SoC):
             rx_polarities=(sfp_polarities[0][1], sfp_polarities[1][1]),
             rx_fifo_depth=rx_fifo_depth,
             qpll=self.qpll,
+            tx_rate=(tx_rate_percent, 100) if tx_rate_percent else None,
         )
 
         # Generate and verify fixed-size bidirectional DATA packets after
@@ -90,6 +97,7 @@ class BondedAcornSoC(SoC2SoC):
             local_peer_id=peer_id,
             remote_peer_id=expected_peer_id,
             gap_cycles=tester_gap,
+            packet_bytes=tester_packet_bytes,
         )
         self.comb += self.tester.tx.connect(self.bonded.sink)
         self.comb += self.bonded.source.connect(self.tester.rx)
@@ -146,7 +154,9 @@ def main():
     parser.add_target_argument("--session-id", default=1, type=lambda x: int(x, 0), help="Common non-zero cold-boot session seed.")
     parser.add_target_argument("--max-payload", default=4096, type=int, help="Maximum packet payload in bytes.")
     parser.add_target_argument("--rx-fifo-depth", default=64, type=int, help="Per-lane PHY RX word FIFO depth (the GTP RX cannot be stalled: 16 overflows while a lane handles a CONTROL frame under traffic).")
-    parser.add_target_argument("--tester-gap", default=112, type=int, help="Idle cycles after each 64-byte test packet (112: ~50 MB/s per direction; 0: back to back, which overflows the byte-wide bonded RX path).")
+    parser.add_target_argument("--tester-gap", default=0, type=int, help="Idle cycles after each test packet (0: back to back; the DATA pacing keeps the receiver from overflowing).")
+    parser.add_target_argument("--tester-packet-bytes", default=64, type=int, help="Test packet size in bytes (multiple of 4, 4 to 4096).")
+    parser.add_target_argument("--tx-rate-percent", default=90, type=int, help="DATA pacing in percent of one payload byte per sys cycle (the peer's receive rate); 0 disables it, which lets large packets overflow the peer's PHY RX FIFO.")
     for lane in (0, 1):
         tx, rx = SFP_POLARITIES[lane]
         parser.add_target_argument(f"--sfp{lane}-tx-polarity", default=tx, type=int, choices=[0, 1])
@@ -179,6 +189,8 @@ def main():
         sfp_polarities=polarities,
         rx_fifo_depth=args.rx_fifo_depth,
         tester_gap=args.tester_gap,
+        tester_packet_bytes=args.tester_packet_bytes,
+        tx_rate_percent=args.tx_rate_percent,
         **parser.soc_argdict,
     )
 

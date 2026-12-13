@@ -16,12 +16,12 @@ class BondedPatternTester(LiteXModule):
     the bonded session is down, so a newly negotiated session starts cleanly.
     """
 
-    PACKET_BYTES = 64
-    PACKET_BEATS = PACKET_BYTES // 4
-
-    def __init__(self, session_active, local_peer_id, remote_peer_id, gap_cycles=0):
-        # gap_cycles: idle cycles after each packet, to keep the offered load
-        # below what the receiver can drain (the PHY RX cannot be stalled).
+    def __init__(self, session_active, local_peer_id, remote_peer_id, gap_cycles=0, packet_bytes=64):
+        # gap_cycles: idle cycles after each packet, to lower the offered load.
+        if packet_bytes % 4 or not (4 <= packet_bytes <= 4096):
+            raise ValueError("packet_bytes must be a multiple of 4 between 4 and 4096")
+        self.PACKET_BYTES = packet_bytes
+        self.PACKET_BEATS = packet_bytes // 4
         self.tx = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
