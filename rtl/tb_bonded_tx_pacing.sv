@@ -112,7 +112,9 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
         #100; up_b1=1; up_b0=1; #30000; rxq_a0=1; rxq_a1=1; #100; up_a0=1; up_a1=1;
         k=0; while(!(act_a && act_b) && k<200) begin #1000; k=k+1; end
         if(!(act_a && act_b)) begin report; $fatal(1,"FAIL: sessions not established"); end
-        #20000; // past the start-up burst and credit ramp
+        // Measure in steady state: once two packets have arrived each way
+        // (a 4 KB packet takes ~90 us from the sender to the receiver's output).
+        k=0; while((ra<2 || rb<2) && k<1000) begin #1000; k=k+1; end
         t0=$realtime; na0=na; nb0=nb;
         repeat(RUN_US) begin
             #1000;

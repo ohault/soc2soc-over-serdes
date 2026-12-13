@@ -345,8 +345,7 @@ jobs:
 
       - name: Compile and run DATA pacing regression (full offered load, GTP-like lanes)
         run: |
-          iverilog -g2012 -Wall -s tb_bonded_tx_pacing -o /tmp/tb_tx_pacing \
-            rtl/bonded_async_fifo.sv rtl/bonded_byte_to_phy_word.sv \
+          F="rtl/bonded_async_fifo.sv rtl/bonded_byte_to_phy_word.sv \
             rtl/bonded_control_frame_rx.sv rtl/bonded_control_frame_tx.sv rtl/bonded_control_manager.sv \
             rtl/bonded_control_queue.sv rtl/bonded_credit_manager.sv rtl/bonded_lane_frame_arbiter.sv \
             rtl/bonded_lane_phy_word_bridge.sv rtl/bonded_lane_tx_mux.sv rtl/bonded_packet_rx.sv \
@@ -355,9 +354,16 @@ jobs:
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv rtl/bonded_two_lane_phy_word_node.sv \
             rtl/bonded_two_lane_rx.sv rtl/bonded_two_lane_tx.sv rtl/bonded_wire_rx_demux.sv \
             rtl/bonded_wire_rx_framer.sv rtl/bonded_wire_rx_lane.sv rtl/bonded_wire_tx_lane.sv \
-            rtl/tb_bonded_tx_pacing.sv
+            rtl/tb_bonded_tx_pacing.sv"
+          iverilog -g2012 -Wall -s tb_bonded_tx_pacing -o /tmp/tb_tx_pacing $F
           vvp -n /tmp/tb_tx_pacing | tee /tmp/tb_tx_pacing.log
           grep -q '^PASS' /tmp/tb_tx_pacing.log
+          # 4 KB packets: the scheduler collects the next packet while sending
+          # the previous one (a single packet buffer reaches only ~73 MB/s).
+          iverilog -g2012 -Wall -s tb_bonded_tx_pacing -Ptb_bonded_tx_pacing.BEATS=1024 \
+            -Ptb_bonded_tx_pacing.RUN_US=400 -Ptb_bonded_tx_pacing.MIN_MBPS=85.0 -o /tmp/tb_tx_pacing_4k $F
+          vvp -n /tmp/tb_tx_pacing_4k | tee /tmp/tb_tx_pacing_4k.log
+          grep -q '^PASS' /tmp/tb_tx_pacing_4k.log
 
       - name: Compile and run single-lane HELLO re-adoption regression
         run: |

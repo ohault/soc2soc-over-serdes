@@ -9,7 +9,10 @@ module bonded_packet_tx #(
     parameter integer KEEP_WIDTH = DATA_WIDTH / 8,
     parameter integer MAX_PACKET_BEATS = (MAX_PACKET_BYTES + KEEP_WIDTH - 1) / KEEP_WIDTH,
     parameter integer BEAT_COUNT_WIDTH = $clog2(MAX_PACKET_BEATS + 1),
-    parameter integer LANE_INDEX_WIDTH = (LANE_COUNT <= 1) ? 1 : $clog2(LANE_COUNT)
+    parameter integer LANE_INDEX_WIDTH = (LANE_COUNT <= 1) ? 1 : $clog2(LANE_COUNT),
+    // Packet buffers: with 2, the next packet is collected while the previous
+    // one is sent (a paced lane sends a 4 KB packet in tens of microseconds).
+    parameter integer PACKET_SLOTS = 2
 ) (
     input  wire clk,
     input  wire rst,
@@ -39,20 +42,25 @@ module bonded_packet_tx #(
     output reg packet_error
 );
     localparam integer PTR_WIDTH = (MAX_PACKET_BEATS <= 2) ? 1 : $clog2(MAX_PACKET_BEATS);
-    reg [DATA_WIDTH-1:0] packet_data [0:MAX_PACKET_BEATS-1];
-    reg [KEEP_WIDTH-1:0] packet_keep [0:MAX_PACKET_BEATS-1];
+    localparam integer SLOT_BITS = (PACKET_SLOTS <= 1) ? 1 : $clog2(PACKET_SLOTS);
+    reg [DATA_WIDTH-1:0] packet_data [0:PACKET_SLOTS*MAX_PACKET_BEATS-1];
+    reg [KEEP_WIDTH-1:0] packet_keep [0:PACKET_SLOTS*MAX_PACKET_BEATS-1];
 
+    // Collector: fills slot wslot. Sender: sends slot rslot. Slots are filled
+    // and sent in the same circular order, so packets leave in sequence order.
+    reg [SLOT_BITS-1:0] wslot, rslot;
+    reg [PACKET_SLOTS-1:0] slot_full;
+    reg [BEAT_COUNT_WIDTH-1:0] slot_beats [0:PACKET_SLOTS-1];
+    reg [31:0] slot_sequence [0:PACKET_SLOTS-1];
+    reg [15:0] slot_length [0:PACKET_SLOTS-1];
     reg collecting;
     reg sending;
-    reg [BEAT_COUNT_WIDTH-1:0] stored_beats;
+    reg [BEAT_COUNT_WIDTH-1:0] stored_beats;   // Beats collected in wslot.
     reg [PTR_WIDTH-1:0] send_index;
     reg [LANE_INDEX_WIDTH-1:0] selected_lane;
     reg [LANE_INDEX_WIDTH-1:0] next_lane;
     reg [31:0] next_packet_sequence;
-    reg [31:0] active_packet_sequence;
-    reg [KEEP_WIDTH-1:0] final_keep;
     reg [15:0] collecting_packet_bytes;
-    reg [15:0] active_packet_length;
     localparam integer KEEP_COUNT_WIDTH = (KEEP_WIDTH < 1) ? 1 : $clog2(KEEP_WIDTH+1);
     function [KEEP_COUNT_WIDTH-1:0] keep_count(input [KEEP_WIDTH-1:0] keep);
         integer n;
@@ -62,12 +70,19 @@ module bonded_packet_tx #(
                 keep_count=keep_count+keep[n];
         end
     endfunction
+    function [SLOT_BITS-1:0] slot_next(input [SLOT_BITS-1:0] slot);
+        begin slot_next = (slot == PACKET_SLOTS-1) ? 0 : slot + 1'b1; end
+    endfunction
     integer i;
 
-    // Never accept a beat when the packet RAM is full, even while collecting.
+    wire [BEAT_COUNT_WIDTH-1:0] send_beats = slot_beats[rslot];
+    wire send_last = (send_index == send_beats-1);
+    wire send_done = sending && lane_ready[selected_lane] && send_last;
+
+    // Never accept a beat when the collecting slot is full or still being sent.
     wire [15:0] prospective_packet_bytes = collecting_packet_bytes + keep_count(tx_keep);
     wire packet_credit_ok = !tx_eop || credit_reserve_ready;
-    assign tx_ready = !sending && (stored_beats < MAX_PACKET_BEATS) && packet_credit_ok;
+    assign tx_ready = !slot_full[wslot] && (stored_beats < MAX_PACKET_BEATS) && packet_credit_ok;
     assign credit_reserve_valid = tx_valid && tx_ready && tx_eop &&
         (!collecting ? tx_sop : !tx_sop) && tx_keep != 0 &&
         ((tx_keep & (tx_keep + 1'b1)) == 0) &&
@@ -83,6 +98,8 @@ module bonded_packet_tx #(
             $error("LANE_COUNT must be positive");
         if (MAX_PACKET_BYTES < 1 || MAX_PACKET_BYTES > 4096)
             $error("MAX_PACKET_BYTES must be in range 1..4096");
+        if (PACKET_SLOTS < 1)
+            $error("PACKET_SLOTS must be positive");
     end
 
     always @* begin
@@ -95,12 +112,12 @@ module bonded_packet_tx #(
         lane_packet_length = {(LANE_COUNT*16){1'b0}};
         if (sending) begin
             lane_valid[selected_lane] = 1'b1;
-            lane_data[selected_lane*DATA_WIDTH +: DATA_WIDTH] = packet_data[send_index];
-            lane_keep[selected_lane*KEEP_WIDTH +: KEEP_WIDTH] = packet_keep[send_index];
+            lane_data[selected_lane*DATA_WIDTH +: DATA_WIDTH] = packet_data[rslot*MAX_PACKET_BEATS + send_index];
+            lane_keep[selected_lane*KEEP_WIDTH +: KEEP_WIDTH] = packet_keep[rslot*MAX_PACKET_BEATS + send_index];
             lane_sop[selected_lane] = (send_index == 0);
-            lane_eop[selected_lane] = (send_index == stored_beats-1);
-            lane_packet_sequence[selected_lane*32 +: 32] = active_packet_sequence;
-            lane_packet_length[selected_lane*16 +: 16] = active_packet_length;
+            lane_eop[selected_lane] = send_last;
+            lane_packet_sequence[selected_lane*32 +: 32] = slot_sequence[rslot];
+            lane_packet_length[selected_lane*16 +: 16] = slot_length[rslot];
         end
     end
 
@@ -113,11 +130,16 @@ module bonded_packet_tx #(
             selected_lane <= 0;
             next_lane <= 0;
             next_packet_sequence <= 0;
-            active_packet_sequence <= 0;
             packet_error <= 1'b0;
-            final_keep <= 0;
             collecting_packet_bytes <= 0;
-            active_packet_length <= 0;
+            wslot <= 0;
+            rslot <= 0;
+            slot_full <= 0;
+            for (i = 0; i < PACKET_SLOTS; i = i + 1) begin
+                slot_beats[i] <= 0;
+                slot_sequence[i] <= 0;
+                slot_length[i] <= 0;
+            end
         end else begin
             if (tx_valid && tx_ready) begin
                 if (stored_beats >= MAX_PACKET_BEATS ||
@@ -130,31 +152,38 @@ module bonded_packet_tx #(
                     packet_error <= 1'b1;
                     collecting_packet_bytes <= 0;
                 end else begin
-                    packet_data[stored_beats] <= tx_data;
-                    packet_keep[stored_beats] <= tx_keep;
+                    packet_data[wslot*MAX_PACKET_BEATS + stored_beats] <= tx_data;
+                    packet_keep[wslot*MAX_PACKET_BEATS + stored_beats] <= tx_keep;
                     stored_beats <= stored_beats + 1'b1;
                     collecting_packet_bytes <= collecting_packet_bytes + keep_count(tx_keep);
                     collecting <= !tx_eop;
                     if (tx_eop) begin
-                        // Complete packets are scheduled only after their final
-                        // beat has been accepted and the buffer is complete.
-                        sending <= 1'b1;
-                        send_index <= 0;
-                        selected_lane <= next_lane;
-                        active_packet_sequence <= next_packet_sequence;
-                        active_packet_length <= collecting_packet_bytes + keep_count(tx_keep);
+                        // A packet is queued for sending only once its final
+                        // beat has been accepted and the slot is complete.
+                        slot_full[wslot] <= 1'b1;
+                        slot_beats[wslot] <= stored_beats + 1'b1;
+                        slot_sequence[wslot] <= next_packet_sequence;
+                        slot_length[wslot] <= collecting_packet_bytes + keep_count(tx_keep);
                         next_packet_sequence <= next_packet_sequence + 1'b1;
                         collecting_packet_bytes <= 0;
+                        stored_beats <= 0;
+                        wslot <= slot_next(wslot);
                     end
                 end
             end
 
-            if (sending && lane_ready[selected_lane]) begin
-                if (send_index == stored_beats-1) begin
-                    sending <= 1'b0;
-                    stored_beats <= 0;
+            if (!sending) begin
+                if (slot_full[rslot]) begin
+                    sending <= 1'b1;
                     send_index <= 0;
-                    collecting <= 1'b0;
+                    selected_lane <= next_lane;
+                end
+            end else if (lane_ready[selected_lane]) begin
+                if (send_last) begin
+                    sending <= 1'b0;
+                    send_index <= 0;
+                    slot_full[rslot] <= 1'b0;
+                    rslot <= slot_next(rslot);
                     if (next_lane == LANE_COUNT-1)
                         next_lane <= 0;
                     else
