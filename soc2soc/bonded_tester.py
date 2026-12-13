@@ -16,12 +16,20 @@ class BondedPatternTester(LiteXModule):
     the bonded session is down, so a newly negotiated session starts cleanly.
     """
 
+    # packet_bytes=0: mixed sizes. Packet n has MIXED_SIZES[mixed_index(n)]
+    # bytes, which both peers compute from their packet counters.
+    MIXED_SIZES = [64, 4, 1500, 256, 32, 4096, 128, 16]
+
+    @staticmethod
+    def mixed_index(count):
+        return (count & 7) ^ ((count >> 3) & 7)
+
     def __init__(self, session_active, local_peer_id, remote_peer_id, gap_cycles=0, packet_bytes=64):
         # gap_cycles: idle cycles after each packet, to lower the offered load.
-        if packet_bytes % 4 or not (4 <= packet_bytes <= 4096):
-            raise ValueError("packet_bytes must be a multiple of 4 between 4 and 4096")
-        self.PACKET_BYTES = packet_bytes
-        self.PACKET_BEATS = packet_bytes // 4
+        if packet_bytes and (packet_bytes % 4 or not (4 <= packet_bytes <= 4096)):
+            raise ValueError("packet_bytes must be 0 (mixed sizes) or a multiple of 4 between 4 and 4096")
+        self.PACKET_BYTES = packet_bytes or max(self.MIXED_SIZES)
+        self.PACKET_BEATS = self.PACKET_BYTES // 4
         self.tx = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
@@ -39,6 +47,18 @@ class BondedPatternTester(LiteXModule):
         rx_byte_index = Signal(max=self.PACKET_BYTES)
         rx_packet_count = Signal(32)
 
+        if packet_bytes:
+            tx_last_beat = self.PACKET_BEATS - 1
+            rx_last_byte = self.PACKET_BYTES - 1
+        else:
+            sizes = Array([size for size in self.MIXED_SIZES])
+            tx_last_beat = Signal(max=self.PACKET_BEATS)
+            rx_last_byte = Signal(max=self.PACKET_BYTES)
+            self.comb += [
+                tx_last_beat.eq((sizes[self.mixed_index(tx_packet_count[:6])] >> 2) - 1),
+                rx_last_byte.eq(sizes[self.mixed_index(rx_packet_count[:6])] - 1),
+            ]
+
         tx_base = tx_packet_count * 13 + tx_word_index * 4 + local_peer_id
         tx_bytes = [((tx_base + i)[:8]) for i in range(4)]
         rx_index = Mux(self.rx.sop, 0, rx_byte_index)
@@ -51,7 +71,7 @@ class BondedPatternTester(LiteXModule):
             self.tx.data.eq(Cat(*tx_bytes)),
             self.tx.keep.eq(0xf),
             self.tx.sop.eq(tx_word_index == 0),
-            self.tx.eop.eq(tx_word_index == (self.PACKET_BEATS - 1)),
+            self.tx.eop.eq(tx_word_index == tx_last_beat),
             self.rx.ready.eq(1),
         ]
 
@@ -73,7 +93,7 @@ class BondedPatternTester(LiteXModule):
                     gap.eq(gap - 1)
                 ),
                 If(self.tx.valid & self.tx.ready,
-                    If(tx_word_index == (self.PACKET_BEATS - 1),
+                    If(tx_word_index == tx_last_beat,
                         gap.eq(gap_cycles),
                         tx_word_index.eq(0),
                         tx_packet_count.eq(tx_packet_count + 1),
@@ -89,7 +109,7 @@ class BondedPatternTester(LiteXModule):
                     If(self.rx.data != rx_expected,
                         self.error.eq(1)
                     ),
-                    If(self.rx.eop != (rx_index == (self.PACKET_BYTES - 1)),
+                    If(self.rx.eop != (rx_index == rx_last_byte),
                         self.error.eq(1)
                     ),
                     If(self.rx.eop,

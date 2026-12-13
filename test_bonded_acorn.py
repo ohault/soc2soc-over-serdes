@@ -21,6 +21,8 @@ PHY_RX_ERROR = (1 << 7) | (1 << 8)
 GTP_RX_INVALID = (1 << 9) | (1 << 10)
 ERROR_MASK = TESTER_ERROR | PHY_TX_ERROR | PHY_RX_ERROR | GTP_RX_INVALID
 HEALTHY_MASK = SESSION_ACTIVE | LANE0_UP | LANE1_UP
+# Average of BondedPatternTester.MIXED_SIZES, used in equal shares.
+MIXED_AVERAGE_BYTES = (64 + 4 + 1500 + 256 + 32 + 4096 + 128 + 16) / 8
 
 
 def open_buses(args):
@@ -121,7 +123,7 @@ def main():
     parser.add_argument("--timeout", type=float, default=60.0)
     parser.add_argument("--poll-interval", type=float, default=0.25)
     parser.add_argument("--duration", type=float, default=10.0)
-    parser.add_argument("--packet-bytes", type=int, default=64, help="Test packet size of the build (--tester-packet-bytes).")
+    parser.add_argument("--packet-bytes", type=int, default=64, help="Test packet size of the build (--tester-packet-bytes; 0: mixed sizes, 762 bytes on average).")
     parser.add_argument("command", choices=["status", "wait-active", "monitor"])
     args = parser.parse_args()
     if args.command == "monitor" and args.boards != "AB":
@@ -152,7 +154,7 @@ def main():
         print(f"A: RX {a_rx} packets ({a_rx / args.duration:.2f} pkt/s)")
         print(f"B: TX {b_tx} packets ({b_tx / args.duration:.2f} pkt/s)")
         print(f"B: RX {b_rx} packets ({b_rx / args.duration:.2f} pkt/s)")
-        print(f"Aggregate TX payload: {(a_tx + b_tx) * args.packet_bytes / args.duration:.1f} bytes/s")
+        print(f"Aggregate TX payload: {(a_tx + b_tx) * (args.packet_bytes or MIXED_AVERAGE_BYTES) / args.duration:.1f} bytes/s")
         # The four counters are read one after another over two UART bridges,
         # some milliseconds apart: allow the packets sent in 50 ms. A lost or
         # corrupted packet is caught by the tester's pattern check

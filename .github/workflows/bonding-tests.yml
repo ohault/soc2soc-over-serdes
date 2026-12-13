@@ -368,7 +368,8 @@ jobs:
           # and CREDIT batched every 4 packets (one CREDIT per packet, sent on
           # both lanes, saturates them and overflows the PHY RX FIFO).
           iverilog -g2012 -Wall -s tb_bonded_tx_pacing -Ptb_bonded_tx_pacing.BEATS=16 \
-            -Ptb_bonded_tx_pacing.WIN=8 -Ptb_bonded_tx_pacing.CUP=4 -o /tmp/tb_tx_pacing_64 $F
+            -Ptb_bonded_tx_pacing.WIN=8 -Ptb_bonded_tx_pacing.CUP=4 -Ptb_bonded_tx_pacing.ELASTIC=16384 \
+            -o /tmp/tb_tx_pacing_64 $F
           vvp -n /tmp/tb_tx_pacing_64 | tee /tmp/tb_tx_pacing_64.log
           grep -q '^PASS' /tmp/tb_tx_pacing_64.log
           # Slow receiving application (one byte every 3 cycles): credits hold
@@ -377,6 +378,15 @@ jobs:
             -Ptb_bonded_tx_pacing.MIN_MBPS=32.0 -Ptb_bonded_tx_pacing.MAX_MBPS=34.0 -o /tmp/tb_tx_pacing_slow $F
           vvp -n /tmp/tb_tx_pacing_slow | tee /tmp/tb_tx_pacing_slow.log
           grep -q '^PASS' /tmp/tb_tx_pacing_slow.log
+          # Mixed packet sizes (4 B to 4 KB) with the Acorn receive settings: a
+          # lane decoder accepts nothing while it outputs a large validated
+          # frame, and the deep elastic FIFO holds the small frames that follow
+          # it on that lane (with the 64-byte default, its PHY RX FIFO overflows).
+          iverilog -g2012 -Wall -s tb_bonded_tx_pacing -Ptb_bonded_tx_pacing.MIXED=1 \
+            -Ptb_bonded_tx_pacing.WIN=8 -Ptb_bonded_tx_pacing.CUP=4 -Ptb_bonded_tx_pacing.ELASTIC=16384 \
+            -Ptb_bonded_tx_pacing.RUN_US=600 -Ptb_bonded_tx_pacing.MIN_MBPS=45.0 -o /tmp/tb_tx_pacing_mixed $F
+          vvp -n /tmp/tb_tx_pacing_mixed | tee /tmp/tb_tx_pacing_mixed.log
+          grep -q '^PASS' /tmp/tb_tx_pacing_mixed.log
 
       - name: Compile and run single-lane HELLO re-adoption regression
         run: |

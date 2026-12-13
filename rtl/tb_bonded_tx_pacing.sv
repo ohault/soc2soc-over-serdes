@@ -17,7 +17,13 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     parameter integer RX_EVERY=1,
     // Receive window (packets in flight) and CREDIT batching (every CUP
     // packets, CUP KB or 20 us; CUP=1 advertises every change).
-    parameter integer WIN=4, parameter integer CUP=1);
+    parameter integer WIN=4, parameter integer CUP=1,
+    // MIXED=1: packet n has the size of soc2soc/bonded_tester.py's mixed mode
+    // (4 bytes to 4 KB, in equal shares) instead of BEATS beats.
+    parameter integer MIXED=0,
+    // Per-lane RX elastic FIFO (bytes): it must absorb what arrives on a lane
+    // while its decoder outputs a validated frame (see bonded_wire_rx_lane).
+    parameter integer ELASTIC=64);
     defparam node_a.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     defparam node_b.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     reg bond_a=0,bond_b=0,a_tx0=0,a_tx1=0,b_tx0=0,b_tx1=0;
@@ -57,7 +63,7 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     bonded_two_lane_phy_word_node #(.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2), \
         .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(FIFO),.RX_PHY_STALLABLE(0), \
         .LOCAL_PEER_ID(PEER),.EXPECTED_PEER_ID(EXP),.SESSION_ID(64'd1),.PROFILE_ID(16'd1), \
-        .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.REORDER_WINDOW(WIN),.CREDIT_UPDATE_PACKETS(CUP),.CREDIT_UPDATE_BYTES(CUP==1 ? 1 : CUP*1024), \
+        .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.REORDER_WINDOW(WIN),.RX_ELASTIC_DEPTH(ELASTIC),.CREDIT_UPDATE_PACKETS(CUP),.CREDIT_UPDATE_BYTES(CUP==1 ? 1 : CUP*1024), \
         .CREDIT_UPDATE_DELAY_CYCLES(CUP==1 ? 0 : 2000),.TX_RATE_NUM(NUM),.TX_RATE_DEN(DEN),.TX_RATE_BURST_BYTES(BURST),.TX_RATE_PACKET_OVERHEAD_BYTES(OVH)) N ( \
         .bond_clk(BCLK),.bond_rst_n(BRST),.lane0_up(UP0),.lane1_up(UP1), \
         .lane0_tx_clk(TX0),.lane0_tx_rst_n(TXRST),.lane0_phy_tx_valid(T0V),.lane0_phy_tx_ready(1'b1), \
@@ -81,9 +87,16 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     // Back-to-back 64-byte packets (16 x 32-bit beats) once the session is up.
     reg [15:0] ba=0, bb=0; integer gapa=0, gapb=0; reg [31:0] ca=0, cb=0; integer pa=0, pb=0, ra=0, rb=0;
     wire ga_v=act_a && gapa==0, gb_v=act_b && gapb==0; wire [31:0] ga_d=ca, gb_d=cb;
-    wire ga_s=(ba==0), ga_e=(ba==BEATS-1), gb_s=(bb==0), gb_e=(bb==BEATS-1);
-    always @(posedge bond_a) if(gapa>0) gapa<=gapa-1; else if(ga_v && a_txr) begin ba<=(ba==BEATS-1)?0:ba+1; ca<=ca+1; if(ba==BEATS-1) begin pa=pa+1; gapa<=GAP; end end
-    always @(posedge bond_b) if(gapb>0) gapb<=gapb-1; else if(gb_v && b_txr) begin bb<=(bb==BEATS-1)?0:bb+1; cb<=cb+1; if(bb==BEATS-1) begin pb=pb+1; gapb<=GAP; end end
+    function integer mixed_beats(input integer n);
+        integer idx; begin
+            idx = (n & 7) ^ ((n >> 3) & 7);
+            case(idx) 0: mixed_beats=16; 1: mixed_beats=1; 2: mixed_beats=375; 3: mixed_beats=64;
+                4: mixed_beats=8; 5: mixed_beats=1024; 6: mixed_beats=32; default: mixed_beats=4; endcase
+        end endfunction
+    wire [15:0] la = MIXED ? mixed_beats(pa)-1 : BEATS-1, lb = MIXED ? mixed_beats(pb)-1 : BEATS-1;
+    wire ga_s=(ba==0), ga_e=(ba==la), gb_s=(bb==0), gb_e=(bb==lb);
+    always @(posedge bond_a) if(gapa>0) gapa<=gapa-1; else if(ga_v && a_txr) begin ba<=(ba==la)?0:ba+1; ca<=ca+1; if(ba==la) begin pa=pa+1; gapa<=GAP; end end
+    always @(posedge bond_b) if(gapb>0) gapb<=gapb-1; else if(gb_v && b_txr) begin bb<=(bb==lb)?0:bb+1; cb<=cb+1; if(bb==lb) begin pb=pb+1; gapb<=GAP; end end
     // Slow receiving application: ready one cycle out of RX_EVERY.
     integer rxc_a=0, rxc_b=0;
     always @(posedge bond_a) rxc_a <= (rxc_a==RX_EVERY-1) ? 0 : rxc_a+1;
@@ -138,7 +151,9 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
         report;
         mbps_ab=(nb-nb0)*1000.0/($realtime-t0);
         mbps_ba=(na-na0)*1000.0/($realtime-t0);
-        $display("pacing %0d/%0d, %0d-byte packets: A->B %0.1f MB/s, B->A %0.1f MB/s, %0d byte mismatches",
+        if(MIXED) $display("pacing %0d/%0d, mixed-size packets: A->B %0.1f MB/s, B->A %0.1f MB/s, %0d byte mismatches",
+            NUM, DEN, mbps_ab, mbps_ba, bad);
+        else $display("pacing %0d/%0d, %0d-byte packets: A->B %0.1f MB/s, B->A %0.1f MB/s, %0d byte mismatches",
             NUM, DEN, BEATS*4, mbps_ab, mbps_ba, bad);
         if(bad!=0) $fatal(1,"FAIL: received data mismatch");
         if(mbps_ab<MIN_MBPS || mbps_ba<MIN_MBPS || mbps_ab>MAX_MBPS || mbps_ba>MAX_MBPS)

@@ -194,6 +194,7 @@ class AcornBondedSerdes(LiteXModule):
         tx_rate=None,
         reorder_window=4,
         credit_update=None,
+        rx_elastic_depth=64,
     ):
         # tx_rate: (num, den) DATA pacing in payload bytes per sys cycle, or
         # None. The peer stores received payload at most one byte per cycle
@@ -201,6 +202,11 @@ class AcornBondedSerdes(LiteXModule):
         # reorder_window: receive slots, i.e. packets in flight (power of 2).
         # credit_update: (packets, bytes, delay_cycles) CREDIT batching, or None
         # to advertise every change (see rtl/bonded_control_manager.sv).
+        # rx_elastic_depth: per-lane RX byte FIFO (power of 2). A lane decoder
+        # accepts nothing while it outputs a validated frame (up to 4 KB, at
+        # most one byte per sys cycle shared by both lanes): the FIFO must hold
+        # what the peer may send on that lane meanwhile, i.e. the packets in
+        # flight behind it on the same lane.
         self.sink = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
@@ -359,6 +365,7 @@ class AcornBondedSerdes(LiteXModule):
             p_TX_RATE_NUM=tx_rate[0] if tx_rate else 0,
             p_TX_RATE_DEN=tx_rate[1] if tx_rate else 1,
             p_REORDER_WINDOW=reorder_window,
+            p_RX_ELASTIC_DEPTH=rx_elastic_depth,
             p_CREDIT_UPDATE_PACKETS=credit_update[0] if credit_update else 1,
             p_CREDIT_UPDATE_BYTES=credit_update[1] if credit_update else 1,
             p_CREDIT_UPDATE_DELAY_CYCLES=credit_update[2] if credit_update else 0,

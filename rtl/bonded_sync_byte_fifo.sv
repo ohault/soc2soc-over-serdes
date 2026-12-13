@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Single-clock byte elastic FIFO between the PHY adapter and frame parser.
+// First-word-fall-through: the storage array has a registered read (so that a
+// deep FIFO maps to block RAM) and feeds an output register; the output
+// register holds one more byte than DEPTH. Sustains one byte per cycle.
 module bonded_sync_byte_fifo #(
     parameter integer DEPTH=64,
     parameter integer PTR_WIDTH=(DEPTH<=2)?1:$clog2(DEPTH)
@@ -16,29 +19,34 @@ module bonded_sync_byte_fifo #(
     output wire empty
 );
     reg [7:0] mem[0:DEPTH-1];
-    reg [PTR_WIDTH-1:0] wr_ptr,rd_ptr;
-    reg [PTR_WIDTH:0] count;
+    reg [PTR_WIDTH:0] wr_ptr,rd_ptr;     // One extra bit tells full from empty.
+    reg [7:0] out_reg;
+    reg out_reg_valid;
+    wire mem_empty = (wr_ptr==rd_ptr);
+    wire mem_full = (wr_ptr[PTR_WIDTH-1:0]==rd_ptr[PTR_WIDTH-1:0]) && (wr_ptr[PTR_WIDTH]!=rd_ptr[PTR_WIDTH]);
     wire push=in_valid && in_ready;
     wire pop=out_valid && out_ready;
-    assign full=(count==DEPTH);
-    assign empty=(count==0);
-    assign in_ready=!rst && !full;
-    assign out_valid=!rst && !empty;
-    assign out_data=mem[rd_ptr];
+    // Refill the output register from the array when it is empty or popped.
+    wire load=!mem_empty && (!out_reg_valid || pop);
+    assign full=mem_full;
+    assign empty=!out_reg_valid;
+    assign in_ready=!rst && !mem_full;
+    assign out_valid=!rst && out_reg_valid;
+    assign out_data=out_reg;
     initial begin
         if(DEPTH<2 || (DEPTH & (DEPTH-1))!=0)
             $error("PHY elastic FIFO DEPTH must be a power of two >= 2");
     end
     always @(posedge clk) begin
-        if(rst) begin wr_ptr<=0;rd_ptr<=0;count<=0; end
+        if(push) mem[wr_ptr[PTR_WIDTH-1:0]]<=in_data;
+        if(load) out_reg<=mem[rd_ptr[PTR_WIDTH-1:0]];
+    end
+    always @(posedge clk) begin
+        if(rst) begin wr_ptr<=0;rd_ptr<=0;out_reg_valid<=1'b0; end
         else begin
-            if(push) begin mem[wr_ptr]<=in_data;wr_ptr<=wr_ptr+1'b1;end
-            if(pop) rd_ptr<=rd_ptr+1'b1;
-            case({push,pop})
-                2'b10: count<=count+1'b1;
-                2'b01: count<=count-1'b1;
-                default: count<=count;
-            endcase
+            if(push) wr_ptr<=wr_ptr+1'b1;
+            if(load) begin rd_ptr<=rd_ptr+1'b1;out_reg_valid<=1'b1; end
+            else if(pop) out_reg_valid<=1'b0;
         end
     end
 endmodule

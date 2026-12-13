@@ -92,6 +92,10 @@ class BondedAcornSoC(SoC2SoC):
             # CREDIT per small packet, sent on both lanes, saturates the lanes.
             reorder_window=8,
             credit_update=(4, 4096, 2000),
+            # With 8 packets in flight alternating over 2 lanes, at most 3 can
+            # follow a frame on its lane while it is output: ~12.4 KB plus
+            # CONTROL frames.
+            rx_elastic_depth=16384,
         )
 
         # Generate and verify fixed-size bidirectional DATA packets after
@@ -159,7 +163,7 @@ def main():
     parser.add_target_argument("--max-payload", default=4096, type=int, help="Maximum packet payload in bytes.")
     parser.add_target_argument("--rx-fifo-depth", default=64, type=int, help="Per-lane PHY RX word FIFO depth (the GTP RX cannot be stalled: 16 overflows while a lane handles a CONTROL frame under traffic).")
     parser.add_target_argument("--tester-gap", default=0, type=int, help="Idle cycles after each test packet (0: back to back; the DATA pacing keeps the receiver from overflowing).")
-    parser.add_target_argument("--tester-packet-bytes", default=64, type=int, help="Test packet size in bytes (multiple of 4, 4 to 4096).")
+    parser.add_target_argument("--tester-packet-bytes", default=64, type=int, help="Test packet size in bytes (multiple of 4, 4 to 4096), or 0 for mixed sizes from 4 to 4096 (see BondedPatternTester.MIXED_SIZES).")
     parser.add_target_argument("--tx-rate-percent", default=90, type=int, help="DATA pacing in percent of one payload byte per sys cycle (the peer's receive rate); 0 disables it, which lets large packets overflow the peer's PHY RX FIFO.")
     for lane in (0, 1):
         tx, rx = SFP_POLARITIES[lane]
