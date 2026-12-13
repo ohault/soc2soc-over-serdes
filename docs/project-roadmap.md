@@ -27,7 +27,7 @@ is an integration option, not a dependency of the bonding core.
 | Gowin 8b/10b FIFO mapper | Implemented; 4/8-symbol mapping regressions added | Maps 40/44-bit and 80/88-bit Gowin interfaces, including disparity and decoder-error flags |
 | Per-lane PHY bridge | Integrated as generic RTL | Independent TX/recovered-RX clocks, word packer/decoder, byte unpacker, session-drop flushing and sticky PHY faults |
 | Two-lane parallel-PHY node wrapper | Integrated RTL; CI passing | End-to-end parallel-word PHY tests, session-flush recovery and malformed-symbol fault propagation; no sustained line-rate claim |
-| Board-specific transceiver adapters | Acorn: session and throttled traffic validated on hardware at 2.5 Gb/s | Vivado timing met; 300 s soak at ~51 MB/s per direction without error ([results](results/2026-12-12-bonded-acorn-hwtest.md)); full-rate traffic not supported by the byte-wide RX path; 5.0 Gb/s elaborates only |
+| Board-specific transceiver adapters | Acorn: session, one-sided reset recovery and paced back-to-back traffic validated on hardware at 2.5 Gb/s | Vivado timing met; 300 s soaks at 61 MB/s (64-byte packets) and 90 MB/s (256-byte packets) per direction without error, 100/100 one-sided resets recovered ([results](results/2026-12-12-bonded-acorn-hwtest.md)); beyond ~90 MB/s per direction needs a wider RX path; 5.0 Gb/s elaborates only |
 | PCIe / USB 3.x adapters | Future work | Must preserve each protocol's own ordering and flow-control rules |
 
 ## Current top-level RTL
@@ -116,11 +116,14 @@ it does not establish vendor timing closure or hardware operation.
    traffic). Remaining on hardware: asymmetric reset recovery (resetting one
    peer leaves the other in `control_fault`), and a worst-case sizing of the
    PHY RX FIFO, which cannot be stalled on the GTP.
-2. Limit the offered load to what the receiver drains, or derive a TX rate
-   limit from it: today a sender can overflow the peer's PHY RX FIFO.
-3. Measure aggregate throughput and long-duration backpressure behavior on
-   hardware; the current byte-wide framing and application RX path are not a
-   full-rate multi-byte datapath.
+2. Done (13 December 2026): DATA pacing below the receiver's store rate
+   (`TX_RATE_NUM/TX_RATE_DEN` in `bonded_two_lane_tx`), and one-sided reset
+   recovery on hardware.
+3. Done (13 December 2026) for 64 and 256-byte packets: 300 s soaks at 61 and
+   90 MB/s per direction. Open: large packets are limited by the scheduler's
+   single packet buffer (41 to 55 MB/s for 4 KB in simulation), small packets by
+   the 4-packet credit window; long-duration backpressure from a slow
+   application is not measured.
 4. Widen the entire datapath for full-rate operation: TX/RX wire framing and
    CRC, CONTROL/DATA arbitration, per-lane CDC, packet reorder/reassembly and
    the logical application RX interface. Add sustained-rate regressions for

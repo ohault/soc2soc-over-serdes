@@ -57,10 +57,9 @@ throttled to one packet per 128 bonding cycles (`--tester-gap=112`).
 
 #### Limitations and follow-up
 
-- Throughput: the bonded RX path is byte-wide at the bonding clock. Sustained traffic must stay
-  below what the receiver drains (between 50 and 100 MB/s per direction in simulation); the
-  protocol does not limit the sender, and the PHY RX cannot apply backpressure. Widening the RX
-  datapath, or a TX rate limit derived from the receiver's drain rate, is needed for full rate.
+- Throughput: the receiver stores payload one byte per bonding cycle. Since 2026-12-13 the sender
+  paces DATA below that rate (last section); going beyond ~90 MB/s per direction needs a wider RX
+  datapath.
 - The 64-word PHY RX FIFO is sized from measurement, not from a worst-case analysis of the
   stalls of the per-lane RX path.
 - One-sided resets: fixed on 2026-12-13, see the last section (100/100 recoveries).
@@ -141,4 +140,40 @@ resets of A and B during traffic: **100/100 recovered**, sessions back 0.25 s af
 packets checked both ways within the following 1.5 s. The only RX error sources recorded are PHY
 symbol errors on the surviving board while its peer resets. Simulation: 51 RTL regressions and 120
 randomized one-sided resets pass.
+
+#### DATA pacing: back-to-back traffic without overflow (2026-12-13)
+
+The receiver stores payload through one byte-wide write port in the bonding clock, shared by both
+lanes (`rtl/bonded_packet_rx.sv`): at most 100 MB/s per direction. The TX scheduler is
+store-and-forward and sends each packet on one lane at that lane's rate (125 MB/s), and the GTP RX
+cannot be stalled. RX credits bound the reorder slots (4 packets), not the rate. Simulation of two
+Acorn-like nodes over GTP-like lanes, back-to-back packets, before the change:
+
+| Packet | Result |
+|--------|--------|
+| 64 bytes | 60.8 MB/s per direction, no overflow (the 4-packet credit window limits the rate) |
+| 256 bytes and larger | PHY RX FIFO overflow within microseconds |
+
+`rtl/bonded_two_lane_tx.sv` now paces the scheduler's output with a token bucket
+(`TX_RATE_NUM/TX_RATE_DEN` payload bytes per bonding cycle, 64-byte burst); the Acorn target uses 90 %
+(`--tx-rate-percent`), and the tester now sends back to back (`--tester-gap=0`) with a configurable
+packet size (`--tester-packet-bytes`). `rtl/tb_bonded_tx_pacing.sv` (CI) checks 256-byte packets at
+full offered load: 89.9 MB/s per direction without error with pacing, session drop 1 us after
+traffic starts without it. In simulation, 4 KB packets reach only 41 to 55 MB/s: the single packet
+buffer of the scheduler cannot fill one packet while it sends the previous one.
+
+Hardware (debug images, A: WNS +0.155 / +0.069 ns, B: WNS +0.289 / +0.430 ns for 64 / 256-byte
+packets), back-to-back traffic, 300 s each:
+
+| Packet | Per direction | Packets each way | Errors |
+|--------|---------------|------------------|--------|
+| 64 bytes | 61.1 MB/s (955 k pkt/s) | 286 M | none |
+| 256 bytes | 90.0 MB/s (352 k pkt/s) | 105 M | none |
+
+No tester, frame, PHY or credit error, no session drop and no RX error source in either run (previous
+soak: 51 MB/s with 64-byte packets and an idle gap). `test_bonded_acorn.py monitor` now allows the
+packets sent during the ~50 ms it takes to read both boards' counters; it previously required the
+deltas to match within one packet, which fails at these rates. Load both boards before judging the
+sticky flags: a board running against a peer that is still being reprogrammed records PHY errors,
+and a tester error if the peer's image uses another packet size; a SoC reset of both clears them.
 

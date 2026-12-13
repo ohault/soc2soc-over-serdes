@@ -153,7 +153,12 @@ def main():
         print(f"B: TX {b_tx} packets ({b_tx / args.duration:.2f} pkt/s)")
         print(f"B: RX {b_rx} packets ({b_rx / args.duration:.2f} pkt/s)")
         print(f"Aggregate TX payload: {(a_tx + b_tx) * args.packet_bytes / args.duration:.1f} bytes/s")
-        if abs(a_tx - b_rx) > 1 or abs(b_tx - a_rx) > 1:
+        # The four counters are read one after another over two UART bridges,
+        # some milliseconds apart: allow the packets sent in 50 ms. A lost or
+        # corrupted packet is caught by the tester's pattern check
+        # (tester_error), whose expected bytes depend on the packet count.
+        slack = int(max(a_tx, b_tx) / args.duration * 0.05) + 8
+        if abs(a_tx - b_rx) > slack or abs(b_tx - a_rx) > slack:
             print("FAIL: peer TX/RX packet deltas do not match.")
             return 1
         if any(not healthy(snap) for snap in after.values()):
