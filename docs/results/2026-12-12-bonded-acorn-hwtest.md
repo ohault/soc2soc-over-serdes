@@ -63,11 +63,7 @@ throttled to one packet per 128 bonding cycles (`--tester-gap=112`).
   datapath, or a TX rate limit derived from the receiver's drain rate, is needed for full rate.
 - The 64-word PHY RX FIFO is sized from measurement, not from a worst-case analysis of the
   stalls of the per-lane RX path.
-- One-sided resets: 17 consecutive recoveries, then one reset left a loop in which A faulted on RX
-  frame errors shortly after every new session (sessions up ~1% of the time on A, 40% on B, no
-  packets checked). An RX restart of A did not clear it; a SoC reset of A did. The state is in A's
-  bonding-clock logic and was not reproduced in simulation (120 randomized one-sided resets pass);
-  locating it needs the individual error sources exported for debug, or a logic-analyzer capture.
+- One-sided resets: fixed on 2026-12-13, see the last section (100/100 recoveries).
 - Bitstreams loaded with `openFPGALoader` directly (no SoC regeneration), using the CSR maps
   written at build time.
 
@@ -114,3 +110,35 @@ layer, see the limitation above.
 - Hardware with these images (A: WNS +0.195 ns, B: WNS +0.176 ns), alternate one-sided resets
   during traffic: 17 consecutive recoveries (previous images: 12), then the loop described in the
   limitations above.
+
+#### Reset loop: RX error sources and two fixes (2026-12-13)
+
+`scripts/acorn_bonded_debug.py` now exports the individual RX frame error sources
+(`main_dbg_rxerr_live`, `_seen` since a write to `main_dbg_rxerr_clear`, `_drop` for the last session
+that dropped, and `main_dbg_session_drops`; bit names in `RXERR_SOURCES`). Two causes of a one-sided
+reset that does not recover, both reproduced in simulation and fixed:
+
+- **Duplicate remote lane ID latched from a half-synchronized mapping**
+  (`rtl/bonded_two_lane_rx.sv`, `rtl/tb_bonded_lane_map_race.sv`). With the crossed cables, A's
+  lane 0 learns the peer's TX lane ID 1 and lane 1 learns ID 0, and a lane RX reset restores VALID=0
+  and the lane's own ID. VALID and the ID bits reach the bonding clock through independent
+  synchronizers, so a reset or relearn sampled half-way looks like both lanes valid on one ID.
+  `duplicate_remote_lane_id` then stayed set until a reset of the bonding domain: RX frame errors on
+  both lanes after every new session. This matches the loop of the previous section (not cleared by an
+  RX restart, cleared by a SoC reset); it was not caught again on hardware before the fix. The check
+  now compares only mappings stable for several samples and clears when a lane relearns.
+- **Higher peer stuck after re-adopting the epoch from one HELLO copy**
+  (`rtl/bonded_control_manager.sv`, `rtl/tb_bonded_control_manager_half_hello.sv`). Caught on hardware
+  with the instrumented images at the 17th reset: A established (PINGs answered, no fault), B not
+  established, no RX error source. After A's reset, B's lanes flapped once A had completed the
+  handshake; B forgot the epoch and re-adopted it from the single copy of A's in-flight HELLO that
+  reached it. A, established, only answers HELLO retries with READY, and B ignored the READY of the
+  lane whose HELLO it had not seen. A READY now also counts as that lane's HELLO once a HELLO of the
+  epoch has been received.
+
+Hardware with both fixes (debug images, A: WNS +0.215 ns, B: WNS +0.122 ns), alternate one-sided
+resets of A and B during traffic: **100/100 recovered**, sessions back 0.25 s after the reset and
+packets checked both ways within the following 1.5 s. The only RX error sources recorded are PHY
+symbol errors on the surviving board while its peer resets. Simulation: 51 RTL regressions and 120
+randomized one-sided resets pass.
+
