@@ -7,7 +7,11 @@ Same gateware and arguments, plus read-only CSRs:
   (TX/RX frame errors, credit and packet errors, session, fault, tester error);
 - main_dbg{0,1}_*: per-lane GTP word counters: TX words carrying data, TX words
   presented with valid=0, RX words carrying data, RX frame starts (K28.5 then
-  data), RX words with an unexpected K symbol in position 1, last RX data word.
+  data), RX words with an unexpected K symbol in position 1, last RX data word;
+- main_dbg_rxerr_*: the individual RX frame error sources (17 bits, see
+  RXERR_SOURCES): live levels, sticky since the last write to
+  main_dbg_rxerr_clear, and those seen during the last session that dropped,
+  plus main_dbg_session_drops, a count of session drops.
 
 Run from the repository root: python3 scripts/acorn_bonded_debug.py --build ...
 """
@@ -17,8 +21,16 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 from migen import Signal, Cat, If
-from migen.genlib.cdc import BusSynchronizer
-from litex.soc.interconnect.csr import CSRStatus
+from migen.genlib.cdc import BusSynchronizer, MultiReg
+from litex.soc.interconnect.csr import CSRStatus, CSR
+
+# Bit order of main_dbg_rxerr_* (rtl/bonded_two_lane_phy_word_node.sv).
+RXERR_SOURCES = [
+    "l0_phy_fault", "l1_phy_fault", "l0_framer", "l1_framer",
+    "l0_data_frame", "l0_ctrl_demux", "l0_ctrl_frame", "l0_map",
+    "l1_data_frame", "l1_ctrl_demux", "l1_ctrl_frame", "l1_map",
+    "dup_lane_id", "l0_symbol", "l0_gearbox", "l1_symbol", "l1_gearbox",
+]
 
 import acorn_bonded
 
@@ -32,6 +44,29 @@ class BondedAcornDebugSoC(acorn_bonded.BondedAcornSoC):
             b.tx_frame_error, b.rx_frame_error, b.rx_credit_error,
             b.tx_packet_error, b.rx_packet_error, b.session_active,
             b.control_fault, self.tester.error))
+        # Individual RX frame error sources.
+        n = len(RXERR_SOURCES)
+        live = Signal(n)
+        self.specials += MultiReg(b.debug_rx_error_sources, live)
+        self._dbg_rxerr_live = CSRStatus(n, description="RX error sources, live.")
+        self._dbg_rxerr_seen = CSRStatus(n, description="RX error sources seen since the last clear.")
+        self._dbg_rxerr_drop = CSRStatus(n, description="RX error sources seen during the last session that dropped.")
+        self._dbg_rxerr_clear = CSR()
+        self._dbg_session_drops = CSRStatus(32, description="Session drops.")
+        seen, acc, drop, drops, active_d = Signal(n), Signal(n), Signal(n), Signal(32), Signal()
+        self.sync += [
+            active_d.eq(b.session_active),
+            If(self._dbg_rxerr_clear.re, seen.eq(0)).Else(seen.eq(seen | live)),
+            If(b.session_active, acc.eq(acc | live)),
+            If(active_d & ~b.session_active,
+                drop.eq(acc | live), acc.eq(0), drops.eq(drops + 1)),
+        ]
+        self.comb += [
+            self._dbg_rxerr_live.status.eq(live),
+            self._dbg_rxerr_seen.status.eq(seen),
+            self._dbg_rxerr_drop.status.eq(drop),
+            self._dbg_session_drops.status.eq(drops),
+        ]
         for lane in range(2):
             gtp = getattr(b, f"gtp{lane}")
             tx_cd, rx_cd = f"bond_sfp{lane}_tx", f"bond_sfp{lane}_rx"

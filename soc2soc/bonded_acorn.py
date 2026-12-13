@@ -208,6 +208,9 @@ class AcornBondedSerdes(LiteXModule):
         self.phy_rx_error = Signal(2)
         self.tx_frame_error = Signal(2)
         self.rx_frame_error = Signal(2)
+        # Individual RX frame error sources, levels in mixed clock domains
+        # (see rtl/bonded_two_lane_phy_word_node.sv), for diagnosis.
+        self.debug_rx_error_sources = Signal(17)
         self.gtp_rx_invalid = Signal(2)
         self.lane_up = Signal(2)
         self.gtp_tx_restarts = [Signal(8), Signal(8)]
@@ -406,6 +409,7 @@ class AcornBondedSerdes(LiteXModule):
             o_lane1_tx_frame_error=self.tx_frame_error[1],
             o_lane0_rx_frame_error=self.rx_frame_error[0],
             o_lane1_rx_frame_error=self.rx_frame_error[1],
+            o_debug_rx_error_sources=self.debug_rx_error_sources,
         )
         self.specials += Instance("bonded_two_lane_phy_word_node", **node_params, **node_ports)
 

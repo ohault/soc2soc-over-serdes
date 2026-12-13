@@ -40,7 +40,12 @@ module bonded_two_lane_rx #(
     output wire [31:0] out_packet_sequence,
 
     output wire lane0_frame_error, output wire lane1_frame_error,
-    output wire packet_error
+    output wire packet_error,
+    // Diagnostics: the individual sources of lane{0,1}_frame_error, as levels
+    // in mixed clock domains: {duplicate_remote_lane_id,
+    // lane1 {map, control frame, control demux, data frame},
+    // lane0 {map, control frame, control demux, data frame}}.
+    output wire [8:0] debug_rx_error_sources
 );
     localparam integer CDC_WIDTH = 42;
     initial begin
@@ -327,6 +332,9 @@ module bonded_two_lane_rx #(
                                lane0_map_error | duplicate_remote_lane_id;
     assign lane1_frame_error = lane1_data_frame_error | ctrl1_demux_error | ctrl1_frame_error |
                                lane1_map_error | duplicate_remote_lane_id;
+    assign debug_rx_error_sources = {duplicate_remote_lane_id,
+        lane1_map_error, ctrl1_frame_error, ctrl1_demux_error, lane1_data_frame_error,
+        lane0_map_error, ctrl0_frame_error, ctrl0_demux_error, lane0_data_frame_error};
 
     wire cdc0_valid, cdc0_ready, cdc1_valid, cdc1_ready;
     wire [CDC_WIDTH-1:0] cdc0_data, cdc1_data;

@@ -60,7 +60,11 @@ module bonded_two_lane_node #(
     output wire tx_packet_error,
     output wire rx_packet_error,
     output wire lane0_tx_frame_error,output wire lane1_tx_frame_error,
-    output wire lane0_rx_frame_error,output wire lane1_rx_frame_error
+    output wire lane0_rx_frame_error,output wire lane1_rx_frame_error,
+    // Diagnostics: individual sources of lane{0,1}_rx_frame_error, as levels in
+    // mixed clock domains: {endpoint sources[8:0] (see bonded_two_lane_rx),
+    // lane1 framer, lane0 framer, lane1 RX overflow input, lane0 RX overflow input}.
+    output wire [12:0] debug_rx_error_sources
 );
     initial begin
         if(SESSION_ID==0) $error("v0 SESSION_ID must be non-zero");
@@ -169,6 +173,7 @@ module bonded_two_lane_node #(
         .full(),.empty()
     );
     wire lane0_endpoint_rx_error,lane1_endpoint_rx_error;
+    wire [8:0] endpoint_debug_rx_error_sources;
 
     bonded_wire_rx_framer #(.MAX_FRAME_BODY(MAX_PACKET_BYTES+4)) lane0_framer (
         .clk(lane0_rx_clk),.rst(lane0_rx_local_reset),
@@ -244,7 +249,8 @@ module bonded_two_lane_node #(
         .lane0_tx_frame_error(lane0_tx_frame_error),.lane1_tx_frame_error(lane1_tx_frame_error),
         .lane0_rx_frame_error(lane0_endpoint_rx_error),.lane1_rx_frame_error(lane1_endpoint_rx_error),
         .rx_packet_error(rx_packet_error),
-        .lane0_tx_frame_sequence(lane0_tx_seq),.lane1_tx_frame_sequence(lane1_tx_seq)
+        .lane0_tx_frame_sequence(lane0_tx_seq),.lane1_tx_frame_sequence(lane1_tx_seq),
+        .debug_rx_error_sources(endpoint_debug_rx_error_sources)
     );
     assign lane0_tx_sop = lane0_tx_sop_internal;
     assign lane0_tx_eop = lane0_tx_eop_internal;
@@ -252,4 +258,6 @@ module bonded_two_lane_node #(
     assign lane1_tx_eop = lane1_tx_eop_internal;
     assign lane0_rx_frame_error = lane0_rx_overflow | lane0_framer_error | lane0_endpoint_rx_error;
     assign lane1_rx_frame_error = lane1_rx_overflow | lane1_framer_error | lane1_endpoint_rx_error;
+    assign debug_rx_error_sources = {endpoint_debug_rx_error_sources,
+        lane1_framer_error, lane0_framer_error, lane1_rx_overflow, lane0_rx_overflow};
 endmodule

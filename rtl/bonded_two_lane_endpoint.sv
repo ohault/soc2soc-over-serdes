@@ -77,7 +77,9 @@ module bonded_two_lane_endpoint #(
     output wire lane0_rx_frame_error, output wire lane1_rx_frame_error,
     output wire rx_packet_error,
     output wire [31:0] lane0_tx_frame_sequence,
-    output wire [31:0] lane1_tx_frame_sequence
+    output wire [31:0] lane1_tx_frame_sequence,
+    // Individual RX frame error sources (see bonded_two_lane_rx).
+    output wire [8:0] debug_rx_error_sources
 );
     bonded_session_gate session_gate (
         .bond_clk(bond_clk), .bond_rst_n(bond_rst_n),
@@ -149,6 +151,7 @@ module bonded_two_lane_endpoint #(
         .out_packet_sequence(rx_packet_sequence),
         .lane0_frame_error(lane0_rx_frame_error),
         .lane1_frame_error(lane1_rx_frame_error),
-        .packet_error(rx_packet_error)
+        .packet_error(rx_packet_error),
+        .debug_rx_error_sources(debug_rx_error_sources)
     );
 endmodule

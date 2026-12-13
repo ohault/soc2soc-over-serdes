@@ -59,7 +59,11 @@ module bonded_two_lane_phy_word_node #(
     output wire lane0_phy_tx_error,output wire lane1_phy_tx_error,
     output wire lane0_phy_rx_error,output wire lane1_phy_rx_error,
     output wire lane0_tx_frame_error,output wire lane1_tx_frame_error,
-    output wire lane0_rx_frame_error,output wire lane1_rx_frame_error
+    output wire lane0_rx_frame_error,output wire lane1_rx_frame_error,
+    // Diagnostics, levels in mixed clock domains: {lane1 RX gearbox error,
+    // lane1 RX symbol error, lane0 RX gearbox error, lane0 RX symbol error,
+    // node sources[12:0] (see bonded_two_lane_node; bits 1:0 are the PHY RX faults)}.
+    output wire [16:0] debug_rx_error_sources
 );
     wire lane0_byte_tx_valid,lane0_byte_tx_ready;
     wire [7:0] lane0_byte_tx_data;
@@ -75,6 +79,7 @@ module bonded_two_lane_phy_word_node #(
     wire lane0_rx_fault,lane1_rx_fault;
     wire lane0_rx_symbol_error,lane1_rx_symbol_error;
     wire lane0_rx_gearbox_error,lane1_rx_gearbox_error;
+    wire [12:0] node_debug_rx_error_sources;
 
     bonded_two_lane_node #(
         .DATA_WIDTH(DATA_WIDTH),.KEEP_WIDTH(KEEP_WIDTH),
@@ -113,7 +118,8 @@ module bonded_two_lane_phy_word_node #(
         .lane0_tx_frame_error(lane0_tx_frame_error),
         .lane1_tx_frame_error(lane1_tx_frame_error),
         .lane0_rx_frame_error(lane0_rx_frame_error),
-        .lane1_rx_frame_error(lane1_rx_frame_error)
+        .lane1_rx_frame_error(lane1_rx_frame_error),
+        .debug_rx_error_sources(node_debug_rx_error_sources)
     );
 
     bonded_lane_phy_word_bridge #(
@@ -163,6 +169,8 @@ module bonded_two_lane_phy_word_node #(
 
     assign lane0_rx_fault=lane0_rx_overflow | lane0_rx_symbol_error | lane0_rx_gearbox_error;
     assign lane1_rx_fault=lane1_rx_overflow | lane1_rx_symbol_error | lane1_rx_gearbox_error;
+    assign debug_rx_error_sources = {lane1_rx_gearbox_error, lane1_rx_symbol_error,
+        lane0_rx_gearbox_error, lane0_rx_symbol_error, node_debug_rx_error_sources};
     assign lane0_phy_rx_error=lane0_rx_fault;
     assign lane1_phy_rx_error=lane1_rx_fault;
 endmodule
