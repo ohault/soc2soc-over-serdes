@@ -308,14 +308,23 @@ module bonded_control_manager #(
                         if(ctrl_rx_body_length!=12 || rx_peer_id!=EXPECTED_PEER_ID ||
                            rx_lane_count!=2 || rx_profile!=PROFILE_ID) begin
                             fault<=1;session_established<=0;
-                        end else if(!hello_seen[ctrl_rx_lane]) begin
-                            // READY before this lane's HELLO: the HELLO was
-                            // lost. Ignore it; the peer resends both.
+                        end else if(hello_seen==2'b00) begin
+                            // READY before any HELLO of this epoch: the HELLOs
+                            // were lost. Ignore it; the peer resends both.
                         end else begin
+                            // The peer sends its HELLO on both lanes and READY
+                            // only after it has seen ours on both. A peer that
+                            // is already established never resends HELLO
+                            // (it answers our HELLO retries with READY only),
+                            // so a READY also stands for this lane's HELLO
+                            // when the other lane's copy has been received,
+                            // e.g. after re-adopting the epoch from a single
+                            // in-flight HELLO copy following a lane flap.
+                            hello_seen<=hello_seen | rx_lane_mask;
                             ready_seen<=ready_seen | rx_lane_mask;
                             if((ready_seen | rx_lane_mask)==2'b11 &&
                                (ready_sent || (tx_handshake && ctrl_tx_body[207:200]==8'h02)) &&
-                               hello_sent && hello_seen==2'b11)
+                               hello_sent && (hello_seen | rx_lane_mask)==2'b11)
                                 session_established<=1;
                         end
                     end

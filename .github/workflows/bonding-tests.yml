@@ -343,6 +343,13 @@ jobs:
             rtl/bonded_control_manager.sv rtl/tb_bonded_control_manager_retry.sv
           vvp /tmp/tb_control_manager_retry
 
+      - name: Compile and run single-lane HELLO re-adoption regression
+        run: |
+          iverilog -g2012 -Wall -s tb_bonded_control_manager_half_hello -o /tmp/tb_control_manager_half_hello \
+            rtl/bonded_control_manager.sv rtl/tb_bonded_control_manager_half_hello.sv
+          vvp /tmp/tb_control_manager_half_hello | tee /tmp/tb_control_manager_half_hello.log
+          grep -q '^PASS' /tmp/tb_control_manager_half_hello.log
+
       - name: Compile and run raw-byte RX framer regression
         run: |
           iverilog -g2012 -Wall -s tb_bonded_wire_rx_framer -o /tmp/tb_wire_framer \
