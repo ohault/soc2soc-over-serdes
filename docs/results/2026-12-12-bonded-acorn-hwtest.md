@@ -181,3 +181,25 @@ deltas to match within one packet, which fails at these rates. Load both boards 
 sticky flags: a board running against a peer that is still being reprogrammed records PHY errors,
 and a tester error if the peer's image uses another packet size; a SoC reset of both clears them.
 
+#### Small packets: CREDIT batching and 8 packets in flight (2026-12-13)
+
+64-byte packets were held at ~61 MB/s per direction by the 4-packet receive window. Raising the window
+to 8 in simulation overflowed the PHY RX FIFO from ~65 MB/s: the control manager advertised new limits
+after every packet read out, and CONTROL frames go out on both lanes, so ~1.5 M CREDIT frames per second
+took ~70 MB/s of each 125 MB/s lane. `rtl/bonded_control_manager.sv` now batches CREDIT updates
+(`CREDIT_UPDATE_PACKETS/BYTES/DELAY_CYCLES`; the defaults keep one per change), and the Acorn target uses
+8 receive slots with an update every 4 packets, 4 KB or 20 us (block RAM 21.5 -> 25.5 tiles). With the
+previous settings, 4 to 32-byte packets were checked not to overflow (the window caps them at ~1.2 M
+packets/s).
+
+| Packet | Simulation, window 4 | Simulation, window 8 + batching | Hardware (300 s) |
+|--------|----------------------|---------------------------------|------------------|
+| 16 bytes | 18.6 MB/s | 34.7 MB/s | |
+| 32 bytes | 34.7 MB/s | 59.8 MB/s | |
+| 64 bytes | 61.0 MB/s | 85.7 MB/s | 79.7 MB/s (1.25 M pkt/s, 374 M packets each way, no error) |
+| 4096 bytes | 89.8 MB/s | 89.4 MB/s | |
+
+Hardware images: A WNS +0.181 ns, B WNS +0.197 ns. In simulation, batching every 2 packets still
+overflows, so the margin on lane bandwidth for small packets is modest. With a slow receiving
+application (one byte every 3 cycles) the sender settles at the reading rate (33.3 MB/s) without error.
+
