@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 `timescale 1ns/1ps
-module tb_bonded_asymmetric_lane_loss #(parameter integer RXIMPL=0);
+module tb_bonded_asymmetric_lane_loss #(parameter integer RXIMPL=0,
+    // RX lane front end of the nodes (RX_LANE_IMPL; 1 needs RXIMPL=1).
+    parameter integer RXLANE=0);
+    // The word parser front end needs 2-symbol PHY words.
+    localparam integer SPW=RXLANE ? 2 : 4;
     reg bond_a=0,bond_b=0;
     always #4 bond_a=~bond_a;
     always #4.5 bond_b=~bond_b;
@@ -18,25 +22,25 @@ module tb_bonded_asymmetric_lane_loss #(parameter integer RXIMPL=0);
     reg lane0_up_a=1,lane1_up_a=1,lane0_up_b=1,lane1_up_b=1;
 
     wire a0_txv,a1_txv,b0_txv,b1_txv,a0_txr,a1_txr,b0_txr,b1_txr;
-    wire [31:0] a0_txd,a1_txd,b0_txd,b1_txd;
-    wire [3:0] a0_txc,a1_txc,b0_txc,b1_txc;
+    wire [SPW*8-1:0] a0_txd,a1_txd,b0_txd,b1_txd;
+    wire [SPW-1:0] a0_txc,a1_txc,b0_txc,b1_txc;
     wire a0_rxv,a1_rxv,b0_rxv,b1_rxv,a0_rxr,a1_rxr,b0_rxr,b1_rxr;
-    wire [31:0] a0_rxd,a1_rxd,b0_rxd,b1_rxd;
-    wire [3:0] a0_rxc,a1_rxc,b0_rxc,b1_rxc;
+    wire [SPW*8-1:0] a0_rxd,a1_rxd,b0_rxd,b1_rxd;
+    wire [SPW-1:0] a0_rxc,a1_rxc,b0_rxc,b1_rxc;
 
-    bonded_async_fifo #(.DATA_WIDTH(36),.DEPTH(16)) ab0(
+    bonded_async_fifo #(.DATA_WIDTH(SPW*9),.DEPTH(16)) ab0(
         .wr_clk(a_tx0),.wr_rst_n(rst_n),.wr_valid(a0_txv),.wr_ready(a0_txr),
         .wr_data({a0_txc,a0_txd}),.rd_clk(b_rx0),.rd_rst_n(rst_n),
         .rd_valid(b0_rxv),.rd_ready(b0_rxr),.rd_data({b0_rxc,b0_rxd}));
-    bonded_async_fifo #(.DATA_WIDTH(36),.DEPTH(16)) ab1(
+    bonded_async_fifo #(.DATA_WIDTH(SPW*9),.DEPTH(16)) ab1(
         .wr_clk(a_tx1),.wr_rst_n(rst_n),.wr_valid(a1_txv),.wr_ready(a1_txr),
         .wr_data({a1_txc,a1_txd}),.rd_clk(b_rx1),.rd_rst_n(rst_n),
         .rd_valid(b1_rxv),.rd_ready(b1_rxr),.rd_data({b1_rxc,b1_rxd}));
-    bonded_async_fifo #(.DATA_WIDTH(36),.DEPTH(16)) ba0(
+    bonded_async_fifo #(.DATA_WIDTH(SPW*9),.DEPTH(16)) ba0(
         .wr_clk(b_tx0),.wr_rst_n(rst_n),.wr_valid(b0_txv),.wr_ready(b0_txr),
         .wr_data({b0_txc,b0_txd}),.rd_clk(a_rx0),.rd_rst_n(rst_n),
         .rd_valid(a0_rxv),.rd_ready(a0_rxr),.rd_data({a0_rxc,a0_rxd}));
-    bonded_async_fifo #(.DATA_WIDTH(36),.DEPTH(16)) ba1(
+    bonded_async_fifo #(.DATA_WIDTH(SPW*9),.DEPTH(16)) ba1(
         .wr_clk(b_tx1),.wr_rst_n(rst_n),.wr_valid(b1_txv),.wr_ready(b1_txr),
         .wr_data({b1_txc,b1_txd}),.rd_clk(a_rx1),.rd_rst_n(rst_n),
         .rd_valid(a1_rxv),.rd_ready(a1_rxr),.rd_data({a1_rxc,a1_rxd}));
@@ -51,7 +55,7 @@ module tb_bonded_asymmetric_lane_loss #(parameter integer RXIMPL=0);
     wire unused_tx_packet_a,unused_tx_packet_b,unused_rx_packet_a,unused_rx_packet_b;
 
     bonded_two_lane_phy_word_node #(
-        .RX_STORE_IMPL(RXIMPL),.LANE0_ID(0),.LANE1_ID(1),
+        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.SYMBOLS_PER_WORD(SPW),.LANE0_ID(0),.LANE1_ID(1),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd1),
         .EXPECTED_PEER_ID(64'd2),.MAX_PACKET_BYTES(64),.MAX_PAYLOAD(16'd64),
         .PING_INTERVAL_CYCLES(32'd200),.PONG_TIMEOUT_CYCLES(32'd1500)
@@ -83,7 +87,7 @@ module tb_bonded_asymmetric_lane_loss #(parameter integer RXIMPL=0);
     );
 
     bonded_two_lane_phy_word_node #(
-        .RX_STORE_IMPL(RXIMPL),.LANE0_ID(0),.LANE1_ID(1),
+        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.SYMBOLS_PER_WORD(SPW),.LANE0_ID(0),.LANE1_ID(1),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd2),
         .EXPECTED_PEER_ID(64'd1),.MAX_PACKET_BYTES(64),.MAX_PAYLOAD(16'd64),
         .PING_INTERVAL_CYCLES(32'd200),.PONG_TIMEOUT_CYCLES(32'd1500)

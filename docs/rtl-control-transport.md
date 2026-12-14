@@ -62,6 +62,23 @@ header CRC-16 before trusting the body length. The two-node simulation sends
 only raw 8-bit bytes across its virtual cables; SOP/EOP are not carried over
 the link. See `docs/physical-byte-stream-interface.md`.
 
+With 2-symbol PHY words and the packet-ring store, `RX_LANE_IMPL=1` replaces
+that byte path (elastic FIFO, framer, demultiplexer, DATA and CONTROL
+decoders) on each lane with `bonded_lane_rx_parser`. The parser takes the
+PHY words (one or two frame bytes each) without a ready, starts a frame on
+the K28.5 frame-start word instead of searching for the magic, and checks
+every field as its bytes pass: type, body length and header CRC-16 at
+offsets 4, 22 and 24 (a failure is a framing error, and the rest of the
+frame is dropped until the next frame start), CRC-32C at the end. DATA
+payload goes to the packet ring in the cycle in which it arrives; the
+verdict on a frame (commit or abort, CONTROL message or error) is taken in
+the cycle after its last byte, while the next frame may already arrive. A
+frame start inside a frame is a truncation: framing error and ring abort.
+The checks are those of `bonded_wire_rx_lane_store` and
+`bonded_control_frame_rx`, so a lane reports the same errors except that a
+corrupted header or a truncated frame is a framing error of the lane rather
+than a framer or DATA decoder error.
+
 The full-duplex endpoint exposes a CONTROL transmit ready/valid interface
 (`ctrl_tx_valid/ready/body/body_length`) and a CONTROL receive ready/valid
 interface (`ctrl_rx_valid/ready/body/body_length/lane`). TX broadcasts each

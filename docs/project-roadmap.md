@@ -141,8 +141,15 @@ it does not establish vendor timing closure or hardware operation.
    179 MB/s mixed per direction in simulation; alternating 4 KB and 4-byte
    packets go from 96 MB/s (strict alternation) to 164 MB/s. On hardware:
    197 MB/s at 4 KB and 192 MB/s mixed per direction, 200/200 one-sided
-   resets. Next: a stall-free RX lane parser (stage 5), then the encoder's
-   dead cycle per 32-bit beat (stage 6).
+   resets. Stage 5: the receive lanes stalled for about 29 cycles per frame
+   (magic search, header and type replay, verdict), which limited 64-byte
+   packets to 121 MB/s. One stall-free parser per lane on the PHY words
+   (`bonded_lane_rx_parser`, `RX_LANE_IMPL=1`), started by the K28.5
+   frame-start word, gives 136 MB/s at 64 bytes and 24 MB/s at 4 bytes per
+   direction in simulation (the sender's limit; other sizes unchanged), and
+   removes the 16 KB elastic FIFO of each lane. On hardware: 136.5 MB/s at
+   64 bytes per direction, other sizes unchanged, 200/200 one-sided resets.
+   Next: the encoder's dead cycle per 32-bit beat (stage 6).
 4. Widen the entire datapath for full-rate operation: TX/RX wire framing and
    CRC, CONTROL/DATA arbitration, per-lane CDC, packet reorder/reassembly and
    the logical application RX interface. Add sustained-rate regressions for

@@ -24,6 +24,11 @@ module bonded_two_lane_rx #(
     parameter integer LANE1_ID = 1,
     parameter integer DYNAMIC_LANE_MAP = 0,
     parameter integer RX_STORE_IMPL = 0,
+    // Lane front end. 0: framed byte streams (lane*_valid/data/sop/eop) into
+    // a demultiplexer and the DATA and CONTROL decoders. 1 (RX_STORE_IMPL = 1
+    // only): PHY words (lane*_word_*) into one stall-free
+    // bonded_lane_rx_parser per lane; the byte inputs are then unused.
+    parameter integer RX_LANE_IMPL = 0,
     // Application RX port: 8 delivers bytes on out_*, 32 delivers 32-bit
     // words with a byte keep on out_word_* (RX_STORE_IMPL = 1 only). The
     // unused port never asserts valid.
@@ -58,6 +63,10 @@ module bonded_two_lane_rx #(
     input wire lane1_clk, input wire lane1_rst_n,
     input wire lane1_valid, output wire lane1_ready,
     input wire [7:0] lane1_data, input wire lane1_sop, input wire lane1_eop,
+    input wire lane0_word_valid, input wire lane0_word_sop,
+    input wire [1:0] lane0_word_keep, input wire [15:0] lane0_word_data,
+    input wire lane1_word_valid, input wire lane1_word_sop,
+    input wire [1:0] lane1_word_keep, input wire [15:0] lane1_word_data,
 
     input wire bond_clk,
     output wire ctrl_rx_valid, input wire ctrl_rx_ready,
@@ -111,6 +120,8 @@ module bonded_two_lane_rx #(
             $error("LANE0_ID and LANE1_ID must be distinct");
         if(RX_STORE_IMPL!=0 && RX_STORE_IMPL!=1)
             $error("RX_STORE_IMPL must be 0 or 1");
+        if(RX_LANE_IMPL!=0 && !(RX_LANE_IMPL==1 && RX_STORE_IMPL==1))
+            $error("RX_LANE_IMPL must be 0, or 1 with RX_STORE_IMPL = 1");
         if(RX_STORE_IMPL!=0) begin
             if(RX_STORE_WORDS<4 || (RX_STORE_WORDS & (RX_STORE_WORDS-1))!=0)
                 $error("RX_STORE_WORDS must be a power of two and at least four");
@@ -189,55 +200,62 @@ module bonded_two_lane_rx #(
     wire [31:0] rx1_expected_frame;
     wire rx1_frame_pulse;
 
-    bonded_wire_rx_demux demux0 (
-        .clk(lane0_clk),.rst(lane0_control_reset),.relaxed(lane0_relaxed),.data_enable(lane0_data_enable),
-        .in_valid(lane0_valid),.in_ready(lane0_ready),.in_data(lane0_data),
-        .in_sop(lane0_sop),.in_eop(lane0_eop),
-        .data_valid(data0_valid),.data_ready(data0_ready),.data_data(data0_data),
-        .data_sop(data0_sop),.data_eop(data0_eop),
-        .ctrl_valid(ctrl0_stream_valid),.ctrl_ready(ctrl0_stream_ready),.ctrl_data(ctrl0_stream_data),
-        .ctrl_sop(ctrl0_stream_sop),.ctrl_eop(ctrl0_stream_eop),.frame_error(ctrl0_demux_error)
-    );
-    bonded_wire_rx_demux demux1 (
-        .clk(lane1_clk),.rst(lane1_control_reset),.relaxed(lane1_relaxed),.data_enable(lane1_data_enable),
-        .in_valid(lane1_valid),.in_ready(lane1_ready),.in_data(lane1_data),
-        .in_sop(lane1_sop),.in_eop(lane1_eop),
-        .data_valid(data1_valid),.data_ready(data1_ready),.data_data(data1_data),
-        .data_sop(data1_sop),.data_eop(data1_eop),
-        .ctrl_valid(ctrl1_stream_valid),.ctrl_ready(ctrl1_stream_ready),.ctrl_data(ctrl1_stream_data),
-        .ctrl_sop(ctrl1_stream_sop),.ctrl_eop(ctrl1_stream_eop),.frame_error(ctrl1_demux_error)
-    );
+    generate
+    if (RX_LANE_IMPL == 0) begin : byte_front
+        bonded_wire_rx_demux demux0 (
+            .clk(lane0_clk),.rst(lane0_control_reset),.relaxed(lane0_relaxed),.data_enable(lane0_data_enable),
+            .in_valid(lane0_valid),.in_ready(lane0_ready),.in_data(lane0_data),
+            .in_sop(lane0_sop),.in_eop(lane0_eop),
+            .data_valid(data0_valid),.data_ready(data0_ready),.data_data(data0_data),
+            .data_sop(data0_sop),.data_eop(data0_eop),
+            .ctrl_valid(ctrl0_stream_valid),.ctrl_ready(ctrl0_stream_ready),.ctrl_data(ctrl0_stream_data),
+            .ctrl_sop(ctrl0_stream_sop),.ctrl_eop(ctrl0_stream_eop),.frame_error(ctrl0_demux_error)
+        );
+        bonded_wire_rx_demux demux1 (
+            .clk(lane1_clk),.rst(lane1_control_reset),.relaxed(lane1_relaxed),.data_enable(lane1_data_enable),
+            .in_valid(lane1_valid),.in_ready(lane1_ready),.in_data(lane1_data),
+            .in_sop(lane1_sop),.in_eop(lane1_eop),
+            .data_valid(data1_valid),.data_ready(data1_ready),.data_data(data1_data),
+            .data_sop(data1_sop),.data_eop(data1_eop),
+            .ctrl_valid(ctrl1_stream_valid),.ctrl_ready(ctrl1_stream_ready),.ctrl_data(ctrl1_stream_data),
+            .ctrl_sop(ctrl1_stream_sop),.ctrl_eop(ctrl1_stream_eop),.frame_error(ctrl1_demux_error)
+        );
 
-    // The DATA decoders lane0_decoder and lane1_decoder are instantiated with
-    // the payload store, below.
-    bonded_control_frame_rx #(.LANE_ID(LANE0_ID),.DYNAMIC_LANE_ID(1)) control_decoder0 (
-        .clk(lane0_clk),.rst(lane0_control_reset),.relaxed(lane0_relaxed),.expected_session_id(expected_session_id),
-        .expected_frame_sequence_override(lane0_expected_wire_sequence),
-        .expected_lane_id(lane0_expected_lane_id),
-        .in_valid(ctrl0_stream_valid),.in_ready(ctrl0_stream_ready),.in_data(ctrl0_stream_data),
-        .in_sop(ctrl0_stream_sop),.in_eop(ctrl0_stream_eop),
-        .ctrl_valid(ctrl0_message_valid),.ctrl_ready(ctrl0_message_ready),
-        .ctrl_body(ctrl0_message_body),.ctrl_body_length(ctrl0_message_length),
-        .received_frame_sequence(ctrl0_frame_seq),.received_lane_id(ctrl0_received_lane_id),
-        .received_session_id(ctrl0_received_session_id),
-        .new_session_hello_pulse(ctrl0_new_session_hello),
-        .expected_frame_sequence(ctrl0_expected_seq),
-        .frame_valid_pulse(ctrl0_frame_pulse),.frame_error(ctrl0_frame_error)
-    );
-    bonded_control_frame_rx #(.LANE_ID(LANE1_ID),.DYNAMIC_LANE_ID(1)) control_decoder1 (
-        .clk(lane1_clk),.rst(lane1_control_reset),.relaxed(lane1_relaxed),.expected_session_id(expected_session_id),
-        .expected_frame_sequence_override(lane1_expected_wire_sequence),
-        .expected_lane_id(lane1_expected_lane_id),
-        .in_valid(ctrl1_stream_valid),.in_ready(ctrl1_stream_ready),.in_data(ctrl1_stream_data),
-        .in_sop(ctrl1_stream_sop),.in_eop(ctrl1_stream_eop),
-        .ctrl_valid(ctrl1_message_valid),.ctrl_ready(ctrl1_message_ready),
-        .ctrl_body(ctrl1_message_body),.ctrl_body_length(ctrl1_message_length),
-        .received_frame_sequence(ctrl1_frame_seq),.received_lane_id(ctrl1_received_lane_id),
-        .received_session_id(ctrl1_received_session_id),
-        .new_session_hello_pulse(ctrl1_new_session_hello),
-        .expected_frame_sequence(ctrl1_expected_seq),
-        .frame_valid_pulse(ctrl1_frame_pulse),.frame_error(ctrl1_frame_error)
-    );
+        // The DATA decoders lane0_decoder and lane1_decoder are instantiated with
+        // the payload store, below.
+        bonded_control_frame_rx #(.LANE_ID(LANE0_ID),.DYNAMIC_LANE_ID(1)) control_decoder0 (
+            .clk(lane0_clk),.rst(lane0_control_reset),.relaxed(lane0_relaxed),.expected_session_id(expected_session_id),
+            .expected_frame_sequence_override(lane0_expected_wire_sequence),
+            .expected_lane_id(lane0_expected_lane_id),
+            .in_valid(ctrl0_stream_valid),.in_ready(ctrl0_stream_ready),.in_data(ctrl0_stream_data),
+            .in_sop(ctrl0_stream_sop),.in_eop(ctrl0_stream_eop),
+            .ctrl_valid(ctrl0_message_valid),.ctrl_ready(ctrl0_message_ready),
+            .ctrl_body(ctrl0_message_body),.ctrl_body_length(ctrl0_message_length),
+            .received_frame_sequence(ctrl0_frame_seq),.received_lane_id(ctrl0_received_lane_id),
+            .received_session_id(ctrl0_received_session_id),
+            .new_session_hello_pulse(ctrl0_new_session_hello),
+            .expected_frame_sequence(ctrl0_expected_seq),
+            .frame_valid_pulse(ctrl0_frame_pulse),.frame_error(ctrl0_frame_error)
+        );
+        bonded_control_frame_rx #(.LANE_ID(LANE1_ID),.DYNAMIC_LANE_ID(1)) control_decoder1 (
+            .clk(lane1_clk),.rst(lane1_control_reset),.relaxed(lane1_relaxed),.expected_session_id(expected_session_id),
+            .expected_frame_sequence_override(lane1_expected_wire_sequence),
+            .expected_lane_id(lane1_expected_lane_id),
+            .in_valid(ctrl1_stream_valid),.in_ready(ctrl1_stream_ready),.in_data(ctrl1_stream_data),
+            .in_sop(ctrl1_stream_sop),.in_eop(ctrl1_stream_eop),
+            .ctrl_valid(ctrl1_message_valid),.ctrl_ready(ctrl1_message_ready),
+            .ctrl_body(ctrl1_message_body),.ctrl_body_length(ctrl1_message_length),
+            .received_frame_sequence(ctrl1_frame_seq),.received_lane_id(ctrl1_received_lane_id),
+            .received_session_id(ctrl1_received_session_id),
+            .new_session_hello_pulse(ctrl1_new_session_hello),
+            .expected_frame_sequence(ctrl1_expected_seq),
+            .frame_valid_pulse(ctrl1_frame_pulse),.frame_error(ctrl1_frame_error)
+        );
+    end else begin : word_front
+        // The lane parsers (in the ring store, below) drive the CONTROL side.
+        assign lane0_ready=1'b1; assign lane1_ready=1'b1;
+    end
+    endgenerate
 
     // Flush queued CONTROL messages on both sides of each asynchronous FIFO
     // when a new session epoch is observed. The lane-local reset pulses are
@@ -527,7 +545,8 @@ module bonded_two_lane_rx #(
         wire lane1_store_rst_n = bond_rst_n && lane1_rst_n;
 
         wire pl0_clear, pl0_valid, pl0_last, pl0_empty;
-        wire [7:0] pl0_data;
+        wire [15:0] pl0_data;
+        wire [1:0] pl0_keep;
         wire ring0_wr_en, ring0_abort, ring0_commit, ring0_commit_ready;
         wire [31:0] ring0_wr_data;
         wire [44:0] ring0_desc;
@@ -536,7 +555,8 @@ module bonded_two_lane_rx #(
         wire [31:0] ring0_rd_data;
 
         wire pl1_clear, pl1_valid, pl1_last, pl1_empty;
-        wire [7:0] pl1_data;
+        wire [15:0] pl1_data;
+        wire [1:0] pl1_keep;
         wire ring1_wr_en, ring1_abort, ring1_commit, ring1_commit_ready;
         wire [31:0] ring1_wr_data;
         wire [44:0] ring1_desc;
@@ -544,22 +564,50 @@ module bonded_two_lane_rx #(
         wire [44:0] desc1_data;
         wire [31:0] ring1_rd_data;
 
-        bonded_wire_rx_lane_store #(.LANE_ID(LANE0_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane0_decoder (
-            .clk(lane0_clk), .rst(!lane0_store_rst_n), .relaxed(lane0_relaxed),
-            .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane0_expected_wire_sequence),
-            .expected_lane_id(lane0_expected_lane_id),
-            .in_valid(data0_valid), .in_ready(data0_ready), .in_data(data0_data),
-            .in_sop(data0_sop), .in_eop(data0_eop),
-            .out_lane_id(rx0_lane_id), .expected_frame_sequence(rx0_expected_frame),
-            .frame_error(lane0_data_frame_error), .frame_valid_pulse(rx0_frame_pulse),
-            .pl_clear(pl0_clear), .pl_valid(pl0_valid), .pl_data(pl0_data),
-            .pl_last(pl0_last), .pl_empty(pl0_empty),
-            .ring_abort(ring0_abort), .ring_commit(ring0_commit), .ring_desc(ring0_desc),
-            .ring_commit_ready(ring0_commit_ready)
-        );
+        if (RX_LANE_IMPL == 0) begin : lane0_byte_decoder
+            wire [7:0] pl0_data_byte;
+            assign pl0_data = {8'h00, pl0_data_byte};
+            assign pl0_keep = 2'b01;
+            bonded_wire_rx_lane_store #(.LANE_ID(LANE0_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane0_decoder (
+                .clk(lane0_clk), .rst(!lane0_store_rst_n), .relaxed(lane0_relaxed),
+                .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane0_expected_wire_sequence),
+                .expected_lane_id(lane0_expected_lane_id),
+                .in_valid(data0_valid), .in_ready(data0_ready), .in_data(data0_data),
+                .in_sop(data0_sop), .in_eop(data0_eop),
+                .out_lane_id(rx0_lane_id), .expected_frame_sequence(rx0_expected_frame),
+                .frame_error(lane0_data_frame_error), .frame_valid_pulse(rx0_frame_pulse),
+                .pl_clear(pl0_clear), .pl_valid(pl0_valid), .pl_data(pl0_data_byte),
+                .pl_last(pl0_last), .pl_empty(pl0_empty),
+                .ring_abort(ring0_abort), .ring_commit(ring0_commit), .ring_desc(ring0_desc),
+                .ring_commit_ready(ring0_commit_ready)
+            );
+        end else begin : lane0_word_parser
+            bonded_lane_rx_parser #(.LANE_ID(LANE0_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane0_parser (
+                .clk(lane0_clk), .rst(lane0_control_reset), .data_rst(!lane0_store_rst_n),
+                .relaxed(lane0_relaxed), .data_enable(lane0_data_enable),
+                .expected_session_id(expected_session_id),
+                .expected_frame_sequence_override(lane0_expected_wire_sequence),
+                .expected_lane_id(lane0_expected_lane_id),
+                .in_valid(lane0_word_valid), .in_sop(lane0_word_sop),
+                .in_keep(lane0_word_keep), .in_data(lane0_word_data),
+                .framing_error(ctrl0_demux_error),
+                .data_frame_error(lane0_data_frame_error), .data_frame_pulse(rx0_frame_pulse),
+                .data_lane_id(rx0_lane_id),
+                .pl_clear(pl0_clear), .pl_valid(pl0_valid), .pl_data(pl0_data), .pl_keep(pl0_keep),
+                .pl_last(pl0_last), .pl_empty(pl0_empty),
+                .ring_abort(ring0_abort), .ring_commit(ring0_commit), .ring_desc(ring0_desc),
+                .ring_commit_ready(ring0_commit_ready),
+                .ctrl_valid(ctrl0_message_valid), .ctrl_ready(ctrl0_message_ready),
+                .ctrl_body(ctrl0_message_body), .ctrl_body_length(ctrl0_message_length),
+                .received_frame_sequence(ctrl0_frame_seq), .received_lane_id(ctrl0_received_lane_id),
+                .received_session_id(ctrl0_received_session_id),
+                .new_session_hello_pulse(ctrl0_new_session_hello),
+                .ctrl_frame_pulse(ctrl0_frame_pulse), .ctrl_frame_error(ctrl0_frame_error)
+            );
+        end
         bonded_rx_payload_packer lane0_packer (
             .clk(lane0_clk), .rst(!lane0_store_rst_n), .clear(pl0_clear),
-            .in_valid(pl0_valid), .in_data({8'h00,pl0_data}), .in_keep(2'b01),
+            .in_valid(pl0_valid), .in_data(pl0_data), .in_keep(pl0_keep),
             .in_last(pl0_last), .in_empty(pl0_empty),
             .wr_en(ring0_wr_en), .wr_data(ring0_wr_data)
         );
@@ -573,22 +621,50 @@ module bonded_two_lane_rx #(
             .desc_valid(desc0_valid), .desc_ready(desc0_ready), .desc_data(desc0_data)
         );
 
-        bonded_wire_rx_lane_store #(.LANE_ID(LANE1_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane1_decoder (
-            .clk(lane1_clk), .rst(!lane1_store_rst_n), .relaxed(lane1_relaxed),
-            .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane1_expected_wire_sequence),
-            .expected_lane_id(lane1_expected_lane_id),
-            .in_valid(data1_valid), .in_ready(data1_ready), .in_data(data1_data),
-            .in_sop(data1_sop), .in_eop(data1_eop),
-            .out_lane_id(rx1_lane_id), .expected_frame_sequence(rx1_expected_frame),
-            .frame_error(lane1_data_frame_error), .frame_valid_pulse(rx1_frame_pulse),
-            .pl_clear(pl1_clear), .pl_valid(pl1_valid), .pl_data(pl1_data),
-            .pl_last(pl1_last), .pl_empty(pl1_empty),
-            .ring_abort(ring1_abort), .ring_commit(ring1_commit), .ring_desc(ring1_desc),
-            .ring_commit_ready(ring1_commit_ready)
-        );
+        if (RX_LANE_IMPL == 0) begin : lane1_byte_decoder
+            wire [7:0] pl1_data_byte;
+            assign pl1_data = {8'h00, pl1_data_byte};
+            assign pl1_keep = 2'b01;
+            bonded_wire_rx_lane_store #(.LANE_ID(LANE1_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane1_decoder (
+                .clk(lane1_clk), .rst(!lane1_store_rst_n), .relaxed(lane1_relaxed),
+                .expected_session_id(expected_session_id),.expected_frame_sequence_override(lane1_expected_wire_sequence),
+                .expected_lane_id(lane1_expected_lane_id),
+                .in_valid(data1_valid), .in_ready(data1_ready), .in_data(data1_data),
+                .in_sop(data1_sop), .in_eop(data1_eop),
+                .out_lane_id(rx1_lane_id), .expected_frame_sequence(rx1_expected_frame),
+                .frame_error(lane1_data_frame_error), .frame_valid_pulse(rx1_frame_pulse),
+                .pl_clear(pl1_clear), .pl_valid(pl1_valid), .pl_data(pl1_data_byte),
+                .pl_last(pl1_last), .pl_empty(pl1_empty),
+                .ring_abort(ring1_abort), .ring_commit(ring1_commit), .ring_desc(ring1_desc),
+                .ring_commit_ready(ring1_commit_ready)
+            );
+        end else begin : lane1_word_parser
+            bonded_lane_rx_parser #(.LANE_ID(LANE1_ID),.MAX_PAYLOAD(MAX_PACKET_BYTES),.DYNAMIC_LANE_ID(1)) lane1_parser (
+                .clk(lane1_clk), .rst(lane1_control_reset), .data_rst(!lane1_store_rst_n),
+                .relaxed(lane1_relaxed), .data_enable(lane1_data_enable),
+                .expected_session_id(expected_session_id),
+                .expected_frame_sequence_override(lane1_expected_wire_sequence),
+                .expected_lane_id(lane1_expected_lane_id),
+                .in_valid(lane1_word_valid), .in_sop(lane1_word_sop),
+                .in_keep(lane1_word_keep), .in_data(lane1_word_data),
+                .framing_error(ctrl1_demux_error),
+                .data_frame_error(lane1_data_frame_error), .data_frame_pulse(rx1_frame_pulse),
+                .data_lane_id(rx1_lane_id),
+                .pl_clear(pl1_clear), .pl_valid(pl1_valid), .pl_data(pl1_data), .pl_keep(pl1_keep),
+                .pl_last(pl1_last), .pl_empty(pl1_empty),
+                .ring_abort(ring1_abort), .ring_commit(ring1_commit), .ring_desc(ring1_desc),
+                .ring_commit_ready(ring1_commit_ready),
+                .ctrl_valid(ctrl1_message_valid), .ctrl_ready(ctrl1_message_ready),
+                .ctrl_body(ctrl1_message_body), .ctrl_body_length(ctrl1_message_length),
+                .received_frame_sequence(ctrl1_frame_seq), .received_lane_id(ctrl1_received_lane_id),
+                .received_session_id(ctrl1_received_session_id),
+                .new_session_hello_pulse(ctrl1_new_session_hello),
+                .ctrl_frame_pulse(ctrl1_frame_pulse), .ctrl_frame_error(ctrl1_frame_error)
+            );
+        end
         bonded_rx_payload_packer lane1_packer (
             .clk(lane1_clk), .rst(!lane1_store_rst_n), .clear(pl1_clear),
-            .in_valid(pl1_valid), .in_data({8'h00,pl1_data}), .in_keep(2'b01),
+            .in_valid(pl1_valid), .in_data(pl1_data), .in_keep(pl1_keep),
             .in_last(pl1_last), .in_empty(pl1_empty),
             .wr_en(ring1_wr_en), .wr_data(ring1_wr_data)
         );

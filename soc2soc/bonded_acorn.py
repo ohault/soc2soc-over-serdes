@@ -37,6 +37,7 @@ _BONDED_RTL = (
     "bonded_wire_rx_framer.sv",
     "bonded_sync_byte_fifo.sv",
     "bonded_sync_word_fifo.sv",
+    "bonded_lane_rx_parser.sv",
     "bonded_two_lane_cdc.sv",
     "bonded_packet_rx.sv",
     "bonded_dc_ram.sv",
@@ -208,6 +209,7 @@ class AcornBondedSerdes(LiteXModule):
         app_rx_width=8,
         tx_lane_fifo_beats=0,
         lane_policy=0,
+        rx_lane_impl=0,
     ):
         # tx_rate: (num, den) DATA pacing in payload bytes per sys cycle, or
         # None. The peer stores received payload at most one byte per cycle
@@ -239,6 +241,11 @@ class AcornBondedSerdes(LiteXModule):
         # lane_policy: 0 = packets alternate between the lanes, 1 = each packet
         # goes to the lane with fewer bytes sent (packet-ring receiver on the
         # peer only: the slot store's reorder window assumes alternation).
+        # rx_lane_impl: RX lane front end (packet-ring store only). 0: byte
+        # path (elastic FIFO, framer, demultiplexer, DATA and CONTROL
+        # decoders). 1: one stall-free parser per lane, fed with the PHY words
+        # and started by the K28.5 frame-start word; rx_elastic_depth is then
+        # unused (see rtl/bonded_lane_rx_parser.sv).
         # rx_fatal_store_errors: rx_packet_error and rx_credit_error end the
         # session (see rtl/bonded_two_lane_node.sv) instead of only being
         # reported.
@@ -256,6 +263,8 @@ class AcornBondedSerdes(LiteXModule):
             raise ValueError("tx_lane_fifo_beats must be 0 or a power of two >= 2")
         if lane_policy not in (0, 1) or (lane_policy == 1 and rx_store_impl != 1):
             raise ValueError("lane_policy must be 0, or 1 with rx_store_impl=1")
+        if rx_lane_impl not in (0, 1) or (rx_lane_impl == 1 and rx_store_impl != 1):
+            raise ValueError("rx_lane_impl must be 0, or 1 with rx_store_impl=1")
         self.sink = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
@@ -441,6 +450,7 @@ class AcornBondedSerdes(LiteXModule):
             p_RX_FATAL_STORE_ERRORS=int(bool(rx_fatal_store_errors)),
             p_TX_LANE_FIFO_BEATS=tx_lane_fifo_beats,
             p_LANE_POLICY=lane_policy,
+            p_RX_LANE_IMPL=rx_lane_impl,
             p_LOCAL_PEER_ID=peer_id,
             p_EXPECTED_PEER_ID=expected_peer_id,
             p_SESSION_ID=session_id,

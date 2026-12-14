@@ -47,7 +47,10 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     parameter integer RXW=8,
     // TX lane-clock packet FIFO in beats (TX_LANE_FIFO_BEATS, 0 = none) and
     // lane choice (LANE_POLICY) of both nodes.
-    parameter integer TXFIFO=0, parameter integer POLICY=0);
+    parameter integer TXFIFO=0, parameter integer POLICY=0,
+    // RX lane front end of both nodes (RX_LANE_IMPL): 1 = stall-free parser
+    // on the PHY words (no elastic FIFO).
+    parameter integer RXLANE=0);
     defparam node_a.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     defparam node_b.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     reg bond_a=0,bond_b=0,a_tx0=0,a_tx1=0,b_tx0=0,b_tx1=0;
@@ -91,7 +94,7 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
         .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.REORDER_WINDOW(WIN),.RX_ELASTIC_DEPTH(ELASTIC),.CREDIT_UPDATE_PACKETS(CUP),.CREDIT_UPDATE_BYTES(CUPB), \
         .RX_CREDIT_PACKETS(PKTS),.RX_STORE_WORDS(STORE),.RX_CREDIT_BYTES(CBYTES),.RX_DESC_QUEUE_DEPTH(QDEPTH), \
         .CREDIT_UPDATE_DELAY_CYCLES(CUP==1 ? 0 : 2000),.TX_RATE_NUM(NUM),.TX_RATE_DEN(DEN),.TX_RATE_BURST_BYTES(BURST),.TX_RATE_PACKET_OVERHEAD_BYTES(OVH), \
-        .TX_LANE_FIFO_BEATS(TXFIFO),.LANE_POLICY(POLICY)) N ( \
+        .TX_LANE_FIFO_BEATS(TXFIFO),.LANE_POLICY(POLICY),.RX_LANE_IMPL(RXLANE)) N ( \
         .bond_clk(BCLK),.bond_rst_n(BRST),.lane0_up(UP0),.lane1_up(UP1), \
         .lane0_tx_clk(TX0),.lane0_tx_rst_n(TXRST),.lane0_phy_tx_valid(T0V),.lane0_phy_tx_ready(1'b1), \
         .lane0_phy_tx_data(T0D),.lane0_phy_tx_ctrl(T0C), \
@@ -149,10 +152,12 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     // register), sampled in its lane clock.
 `define ELASTIC_FILL(F) ((((F.wr_ptr - F.rd_ptr) & (2*ELASTIC-1)) + F.out_reg_valid) + 0)
     integer ehw_a0=0, ehw_a1=0, ehw_b0=0, ehw_b1=0;
-    always @(posedge a_rx0) if(`ELASTIC_FILL(node_a.node.lane0_rx_elastic) > ehw_a0) ehw_a0 = `ELASTIC_FILL(node_a.node.lane0_rx_elastic);
-    always @(posedge a_rx1) if(`ELASTIC_FILL(node_a.node.lane1_rx_elastic) > ehw_a1) ehw_a1 = `ELASTIC_FILL(node_a.node.lane1_rx_elastic);
-    always @(posedge b_rx0) if(`ELASTIC_FILL(node_b.node.lane0_rx_elastic) > ehw_b0) ehw_b0 = `ELASTIC_FILL(node_b.node.lane0_rx_elastic);
-    always @(posedge b_rx1) if(`ELASTIC_FILL(node_b.node.lane1_rx_elastic) > ehw_b1) ehw_b1 = `ELASTIC_FILL(node_b.node.lane1_rx_elastic);
+    generate if(RXLANE==0) begin : elastic_mon
+    always @(posedge a_rx0) if(`ELASTIC_FILL(node_a.node.byte_front.lane0_rx_elastic) > ehw_a0) ehw_a0 = `ELASTIC_FILL(node_a.node.byte_front.lane0_rx_elastic);
+    always @(posedge a_rx1) if(`ELASTIC_FILL(node_a.node.byte_front.lane1_rx_elastic) > ehw_a1) ehw_a1 = `ELASTIC_FILL(node_a.node.byte_front.lane1_rx_elastic);
+    always @(posedge b_rx0) if(`ELASTIC_FILL(node_b.node.byte_front.lane0_rx_elastic) > ehw_b0) ehw_b0 = `ELASTIC_FILL(node_b.node.byte_front.lane0_rx_elastic);
+    always @(posedge b_rx1) if(`ELASTIC_FILL(node_b.node.byte_front.lane1_rx_elastic) > ehw_b1) ehw_b1 = `ELASTIC_FILL(node_b.node.byte_front.lane1_rx_elastic);
+    end endgenerate
 
     // High-water marks of the PHY RX FIFOs (words), and with the packet-ring
     // store of the rings (words in use) and descriptor queues (entries).

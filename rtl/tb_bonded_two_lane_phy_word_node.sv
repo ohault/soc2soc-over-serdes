@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 `timescale 1ns/1ps
-module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4, parameter integer RXIMPL=0);
+module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4, parameter integer RXIMPL=0,
+    // RX lane front end of the nodes (RX_LANE_IMPL; 1 needs RXIMPL=1).
+    parameter integer RXLANE=0);
     localparam integer PHY_DATA_WIDTH=SYMBOLS_PER_WORD*8;
     localparam integer PHY_CTRL_WIDTH=SYMBOLS_PER_WORD;
     localparam integer PHY_FIFO_WIDTH=PHY_DATA_WIDTH+PHY_CTRL_WIDTH;
@@ -81,7 +83,7 @@ module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4, 
     always @(posedge b0rxerr) b0rxerr_seen=1;
 
     bonded_two_lane_phy_word_node #(
-        .RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
+        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
         .REORDER_WINDOW(4),.MAX_PACKET_BYTES(64),.SYMBOLS_PER_WORD(SYMBOLS_PER_WORD),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd1),
         .EXPECTED_PEER_ID(64'd2),.MAX_PAYLOAD(16'd64),
@@ -113,7 +115,7 @@ module tb_bonded_two_lane_phy_word_node #(parameter integer SYMBOLS_PER_WORD=4, 
     );
 
     bonded_two_lane_phy_word_node #(
-        .RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
+        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.DATA_WIDTH(32),.TX_FIFO_DEPTH(16),.RX_FIFO_DEPTH(16),
         .REORDER_WINDOW(4),.MAX_PACKET_BYTES(64),.SYMBOLS_PER_WORD(SYMBOLS_PER_WORD),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd2),
         .EXPECTED_PEER_ID(64'd1),.MAX_PAYLOAD(16'd64),

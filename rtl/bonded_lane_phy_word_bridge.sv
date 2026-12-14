@@ -8,7 +8,10 @@ module bonded_lane_phy_word_bridge #(
     parameter integer SYMBOLS_PER_WORD=4,
     parameter integer DATA_BYTES_PER_WORD=1,
     parameter integer RX_FIFO_DEPTH=16,
-    parameter integer RX_PHY_STALLABLE=0
+    parameter integer RX_PHY_STALLABLE=0,
+    // 1: the decoded RX word stream is exported (rx_word_out_*) for a
+    // stall-free lane parser and the byte unpacker is unused.
+    parameter integer RX_WORD_OUT=0
 ) (
     input wire session_active,
     input wire tx_clk,
@@ -33,6 +36,12 @@ module bonded_lane_phy_word_bridge #(
     output wire rx_byte_valid,
     input wire rx_byte_ready,
     output wire [7:0] rx_byte_data,
+    // Decoded words (RX_WORD_OUT=1): one per cycle at most, never stalled,
+    // continuation words dropped until the first SOP after a session drop.
+    output wire rx_word_out_valid,
+    output wire rx_word_out_sop,
+    output wire [SYMBOLS_PER_WORD-1:0] rx_word_out_keep,
+    output wire [SYMBOLS_PER_WORD*8-1:0] rx_word_out_data,
     output reg rx_overflow,
     output reg rx_symbol_error,
     output reg rx_gearbox_error
@@ -115,11 +124,16 @@ module bonded_lane_phy_word_bridge #(
     // After a session drop, discard continuation words until the next
     // comma-marked SOP. This drains the old frame tail but still permits
     // HELLO/READY CONTROL frames while the session is being re-established.
-    assign rx_word_ready=(rx_drop_until_sop && !rx_word_sop) ? 1'b1 : rx_unpacker_ready;
+    assign rx_word_ready=(rx_drop_until_sop && !rx_word_sop) ? 1'b1 :
+                         (RX_WORD_OUT ? 1'b1 : rx_unpacker_ready);
+    assign rx_word_out_valid=RX_WORD_OUT && rx_word_to_unpacker_valid;
+    assign rx_word_out_sop=rx_word_sop;
+    assign rx_word_out_keep=rx_word_keep;
+    assign rx_word_out_data=rx_word_data;
 
     bonded_phy_word_to_byte #(.SYMBOLS_PER_WORD(SYMBOLS_PER_WORD)) rx_unpacker (
         .clk(rx_clk),.rst(rx_adapter_rst),
-        .word_valid(rx_word_to_unpacker_valid),.word_ready(rx_unpacker_ready),
+        .word_valid(rx_word_to_unpacker_valid && !RX_WORD_OUT),.word_ready(rx_unpacker_ready),
         .word_data(rx_word_data),.word_keep(rx_word_keep),.word_sop(rx_word_sop),
         .byte_valid(rx_byte_valid),.byte_ready(rx_byte_ready),
         .byte_data(rx_byte_data),.byte_sop(),

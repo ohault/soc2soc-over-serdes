@@ -268,6 +268,8 @@ module tb_bonded_rx_crc_abort #(
     // RX payload store of both nodes (RX_STORE_IMPL of bonded_two_lane_rx):
     // 1 packet rings, 0 slot store.
     parameter integer RXIMPL=1,
+    // RX lane front end of the nodes (RX_LANE_IMPL; 1 needs RXIMPL=1).
+    parameter integer RXLANE=0,
     // RX_FATAL_STORE_ERRORS of both nodes.
     parameter integer FATAL=1,
     // Node that receives the corrupted frames: 0 A (lower ID, starts every
@@ -359,7 +361,7 @@ module tb_bonded_rx_crc_abort #(
 `define CRC_ABORT_NODE(N,PEER,EXP,BCLK,BRST,TXRST,TX0,TX1,RX0,RX1,RXQ,UP,R0,R1,ACT,FLT,CR,TPE,RPE,PTX,PRX,TFE,RFE,DBG,RXV,RXD,RXS,RXE,SEQ,TXR,T0V,T0D,T0C,T1V,T1D,T1C,RR0,RR1,GD,GS,GE) \
     bonded_two_lane_phy_word_node #(.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2), \
         .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(64),.RX_PHY_STALLABLE(0), \
-        .RX_STORE_IMPL(RXIMPL),.RX_FATAL_STORE_ERRORS(FATAL),.RX_GAP_TIMEOUT_CYCLES(GAP_CYCLES), \
+        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.RX_FATAL_STORE_ERRORS(FATAL),.RX_GAP_TIMEOUT_CYCLES(GAP_CYCLES), \
         .LOCAL_PEER_ID(PEER),.EXPECTED_PEER_ID(EXP),.SESSION_ID(64'd1),.PROFILE_ID(16'd1), \
         .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.REORDER_WINDOW(8),.RX_ELASTIC_DEPTH(16384), \
         .PING_INTERVAL_CYCLES(PING_CYCLES),.PONG_TIMEOUT_CYCLES(PONG_CYCLES), \
@@ -487,7 +489,7 @@ module tb_bonded_rx_crc_abort #(
 `define CRC_ABORT_RING_MONITOR(M,NODE,L,CLK,WATCH,WSEQ,I) \
         tb_bonded_crc_abort_ring_monitor M (.clk(CLK), \
             .rst_n(NODE.node.endpoint.rx_path.ring_store.lane``L``_ring.wr_local_rst_n), \
-            .abort(NODE.node.endpoint.rx_path.ring_store.lane``L``_decoder.ring_abort), \
+            .abort(NODE.node.endpoint.rx_path.ring_store.ring``L``_abort), \
             .commit(NODE.node.endpoint.rx_path.ring_store.lane``L``_ring.do_commit), \
             .commit_sequence(NODE.node.endpoint.rx_path.ring_store.lane``L``_ring.wr_desc[44:13]), \
             .rewound(NODE.node.endpoint.rx_path.ring_store.lane``L``_ring.wr_spec_ptr== \

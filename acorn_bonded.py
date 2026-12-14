@@ -125,6 +125,10 @@ class BondedAcornSoC(SoC2SoC):
             # any lane order).
             tx_lane_fifo_beats=1024 if unpaced else 0,
             lane_policy=1 if unpaced else 0,
+            # Unpaced: one stall-free parser per lane on the PHY words in
+            # place of the elastic FIFO, framer and decoders, so that small
+            # frames cost no receive cycles.
+            rx_lane_impl=1 if unpaced else 0,
         )
 
         # Generate and verify fixed-size bidirectional DATA packets after

@@ -325,3 +325,31 @@ the lanes), 64 / 256 bytes 120.7 / 179.2 MB/s; alternating 4 KB and 4-byte packe
 alternation and 164.4 with the byte-deficit choice; one-sided resets with 4 KB packets and the FIFOs. Large
 packets are now limited by the byte-serial lane encoder, which spends one dead cycle per 32-bit beat
 (stage 6 of the roadmap); small packets by the RX framer and demux (stage 5: a stall-free lane parser).
+
+
+#### Stall-free word lane parser (stage 5, 2026-12-14)
+
+Each receive lane stalled for about 29 cycles per frame: the byte framer searched for the magic and
+replayed the header, the demultiplexer replayed the type, and the DATA decoder took a cycle for its
+verdict, behind a 16 KB elastic FIFO per lane. One parser per lane now takes the PHY words directly
+(`bonded_lane_rx_parser`, `RX_LANE_IMPL=1`), starts a frame on the K28.5 frame-start word, checks every
+field as its bytes pass and decides in the cycle after the last byte, while the next frame arrives. The
+elastic FIFOs, framers, demultiplexers and decoders are gone on that path. Images: WNS +0.17 to +0.56 ns
+(after one input register in the parser: the first 64-byte images had +0.045 ns, on a path from the PHY
+adapter's word valid through the parser to the packer), block RAM 52.5 tiles (60.5 at stage 4), LUTs
+14.8 k (17.0 k).
+
+| Run (back-to-back traffic, unpaced) | Per direction | Stage 4 | Errors |
+|-------------------------------------|---------------|---------|--------|
+| 64 bytes, 300 s | **136.5 MB/s** (2.13 M pkt/s, 640 M packets each way) | 120.7 | none |
+| 256 bytes, 300 s | 178.9 MB/s (699 k pkt/s, 210 M packets each way) | 178.8 | none |
+| 4096 bytes, 300 s | 197.3 MB/s (48.2 k pkt/s, 14.4 M packets each way) | 197.3 | none |
+| Mixed 4 B..4 KB, 300 s | 191.6 MB/s (251 k pkt/s, 75 M packets each way) | 191.6 | none |
+| One-sided resets (mixed images) | **200/200 recovered** | 200/200 | none |
+
+Simulation: 64 bytes 136.3, 4 bytes 23.7 (13.8 at stage 4), 256 bytes 179.2, 4 KB 190.0, mixed 178.9 MB/s.
+All sizes are now limited by the sender: the lane encoder's dead cycle per 32-bit beat (stage 6) and one
+byte per PHY word (stage 7). A truncated frame or a corrupted header is now reported as a framing error of
+the lane (`ctrl_demux` in the debug sources), which the peer of a reset SoC sees on some resets. After one
+image load, board A had one session drop with symbol errors on lane 1 (the peer's reload); the soak ran
+clean after a reset of both SoCs.

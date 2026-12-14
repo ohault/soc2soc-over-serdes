@@ -24,6 +24,9 @@ module bonded_two_lane_endpoint #(
     // RX payload store (see bonded_two_lane_rx); 0 is the slot store, 1 the
     // per-lane packet rings, which the other RX_* parameters size.
     parameter integer RX_STORE_IMPL = 0,
+    // RX lane front end (see bonded_two_lane_rx): 0 = framed byte streams
+    // (lane*_rx_*), 1 = PHY words (lane*_rx_word_*).
+    parameter integer RX_LANE_IMPL = 0,
     parameter integer APP_RX_WIDTH = 8,
     parameter integer RX_STORE_WORDS = REORDER_WINDOW * ((MAX_PACKET_BYTES + 3) / 4),
     parameter integer RX_CREDIT_PACKETS = REORDER_WINDOW,
@@ -93,6 +96,11 @@ module bonded_two_lane_endpoint #(
     input wire lane1_rx_valid, output wire lane1_rx_ready,
     input wire [7:0] lane1_rx_data,
     input wire lane1_rx_sop, input wire lane1_rx_eop,
+    // PHY words of each lane (RX_LANE_IMPL=1), in its RX clock.
+    input wire lane0_rx_word_valid, input wire lane0_rx_word_sop,
+    input wire [1:0] lane0_rx_word_keep, input wire [15:0] lane0_rx_word_data,
+    input wire lane1_rx_word_valid, input wire lane1_rx_word_sop,
+    input wire [1:0] lane1_rx_word_keep, input wire [15:0] lane1_rx_word_data,
 
     // Diagnostics. These are sticky/error indications from the datapaths.
     output wire tx_packet_error,
@@ -157,7 +165,7 @@ module bonded_two_lane_endpoint #(
         .MAX_PACKET_BYTES(MAX_PACKET_BYTES),
         .LANE0_ID(LANE0_ID), .LANE1_ID(LANE1_ID),
         .DYNAMIC_LANE_MAP(DYNAMIC_LANE_MAP),
-        .RX_STORE_IMPL(RX_STORE_IMPL), .APP_RX_WIDTH(APP_RX_WIDTH), .RX_STORE_WORDS(RX_STORE_WORDS),
+        .RX_STORE_IMPL(RX_STORE_IMPL), .RX_LANE_IMPL(RX_LANE_IMPL), .APP_RX_WIDTH(APP_RX_WIDTH), .RX_STORE_WORDS(RX_STORE_WORDS),
         .RX_CREDIT_PACKETS(RX_CREDIT_PACKETS), .RX_CREDIT_BYTES(RX_CREDIT_BYTES),
         .RX_DESC_QUEUE_DEPTH(RX_DESC_QUEUE_DEPTH),
         .RX_GAP_TIMEOUT_CYCLES(RX_GAP_TIMEOUT_CYCLES)
@@ -172,6 +180,10 @@ module bonded_two_lane_endpoint #(
         .lane1_clk(lane1_rx_clk), .lane1_rst_n(lane1_rx_rst_n),
         .lane1_valid(lane1_rx_valid), .lane1_ready(lane1_rx_ready),
         .lane1_data(lane1_rx_data), .lane1_sop(lane1_rx_sop), .lane1_eop(lane1_rx_eop),
+        .lane0_word_valid(lane0_rx_word_valid), .lane0_word_sop(lane0_rx_word_sop),
+        .lane0_word_keep(lane0_rx_word_keep), .lane0_word_data(lane0_rx_word_data),
+        .lane1_word_valid(lane1_rx_word_valid), .lane1_word_sop(lane1_rx_word_sop),
+        .lane1_word_keep(lane1_rx_word_keep), .lane1_word_data(lane1_rx_word_data),
         .bond_clk(bond_clk),
         .local_byte_limit(local_byte_limit), .local_packet_limit(local_packet_limit),
         .credit_error(rx_credit_error),

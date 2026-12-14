@@ -8,8 +8,12 @@
 // enables.
 //
 //   in_valid  one byte (in_keep = 2'b01, in_data[7:0]) or two bytes
-//             (in_keep = 2'b11, in_data[7:0] first). Two bytes are legal only
-//             when the number of bytes already in the word is even.
+//             (in_keep = 2'b11, in_data[7:0] first), at any fill level. Two
+//             bytes on a word holding three complete it and start the next
+//             one; if they are the last bytes of the packet, that second
+//             word is written in the following cycle (wr_en is then high two
+//             cycles in a row), so in_valid and in_empty must stay low in
+//             that cycle (the frame CRC follows the payload on the wire).
 //   in_last   with in_valid: these are the last bytes of the packet.
 //   in_empty  writes one zero word (the marker of an empty packet). Not
 //             together with in_valid.
@@ -33,12 +37,15 @@ module bonded_rx_payload_packer (
 );
     reg [1:0] fill;
     reg [23:0] acc;
+    reg pend;          // Second word of a two-byte last input, due next cycle.
+    reg [7:0] pend_byte;
 
     wire two_bytes = in_keep[1];
     wire [15:0] in_bytes = {two_bytes ? in_data[15:8] : 8'h00, in_data[7:0]};
-    wire [31:0] placed = {16'h0000, in_bytes} << {fill, 3'b000};
-    wire [31:0] merged = {8'h00, acc} | placed;
+    wire [39:0] placed = {24'h000000, in_bytes} << {fill, 3'b000};
+    wire [39:0] merged = {16'h0000, acc} | placed;
     wire [2:0] fill_next = {1'b0, fill} + (two_bytes ? 3'd2 : 3'd1);
+    wire spill = (fill_next == 3'd5);   // The second byte starts a new word.
     wire word_done = in_last || fill_next[2];
 
     always @(posedge clk) begin
@@ -46,9 +53,14 @@ module bonded_rx_payload_packer (
             wr_en <= 1'b0;
             fill <= 2'd0;
             acc <= 24'h000000;
+            pend <= 1'b0;
         end else begin
             wr_en <= 1'b0;
-            if (in_empty) begin
+            pend <= 1'b0;
+            if (pend) begin
+                wr_en <= 1'b1;
+                wr_data <= {24'h000000, pend_byte};
+            end else if (in_empty) begin
                 wr_en <= 1'b1;
                 wr_data <= 32'h00000000;
                 fill <= 2'd0;
@@ -56,9 +68,19 @@ module bonded_rx_payload_packer (
             end else if (in_valid) begin
                 if (word_done) begin
                     wr_en <= 1'b1;
-                    wr_data <= merged;
-                    fill <= 2'd0;
-                    acc <= 24'h000000;
+                    wr_data <= merged[31:0];
+                    if (spill && in_last) begin
+                        pend <= 1'b1;
+                        pend_byte <= merged[39:32];
+                        fill <= 2'd0;
+                        acc <= 24'h000000;
+                    end else if (spill) begin
+                        fill <= 2'd1;
+                        acc <= {16'h0000, merged[39:32]};
+                    end else begin
+                        fill <= 2'd0;
+                        acc <= 24'h000000;
+                    end
                 end else begin
                     fill <= fill_next[1:0];
                     acc <= merged[23:0];
@@ -73,8 +95,8 @@ module bonded_rx_payload_packer (
         if (!rst && !clear) begin
             if (in_valid && !in_keep[0])
                 $error("bonded_rx_payload_packer: in_keep must be 01 or 11");
-            if (in_valid && in_keep[1] && fill[0])
-                $error("bonded_rx_payload_packer: two bytes at an odd fill");
+            if (pend && (in_valid || in_empty))
+                $error("bonded_rx_payload_packer: input in the cycle of a spilled last word");
             if (in_valid && in_empty)
                 $error("bonded_rx_payload_packer: in_empty together with in_valid");
         end

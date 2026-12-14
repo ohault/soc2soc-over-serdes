@@ -160,6 +160,8 @@ endmodule
 module tb_bonded_lane_error_recovery #(
     // RX payload store of both nodes (RX_STORE_IMPL of bonded_two_lane_rx).
     parameter integer RXIMPL=0,
+    // RX lane front end of the nodes (RX_LANE_IMPL; 1 needs RXIMPL=1).
+    parameter integer RXLANE=0,
     // Bit 0: inject into A (lower ID); bit 1: into B (higher ID).
     parameter integer TARGETS=3,
     // Bit k: inject error kind k.
@@ -228,7 +230,7 @@ module tb_bonded_lane_error_recovery #(
 
 `define RECOVERY_NODE(N,PEER,EXP,BCLK,BRST,TXRST,TX0,TX1,RX0,RX1,RXQ,UP,R0,R1,ACT,FLT,CR,TPE,RPE,PTX,PRX,TFE,RFE,DBG,RXV,RXD,RXS,RXE,SEQ,TXR,T0V,T0D,T0C,T1V,T1D,T1C,RR0,RR1,GD,GS,GE,SEND,RXRDY) \
     bonded_two_lane_phy_word_node #(.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2), \
-        .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(64),.RX_PHY_STALLABLE(0),.RX_STORE_IMPL(RXIMPL), \
+        .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(64),.RX_PHY_STALLABLE(0),.RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE), \
         .LOCAL_PEER_ID(PEER),.EXPECTED_PEER_ID(EXP),.SESSION_ID(64'd1),.PROFILE_ID(16'd1), \
         .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.REORDER_WINDOW(8),.RX_ELASTIC_DEPTH(16384), \
         .PING_INTERVAL_CYCLES(PING_CYCLES),.PONG_TIMEOUT_CYCLES(PONG_CYCLES), \
@@ -322,14 +324,29 @@ module tb_bonded_lane_error_recovery #(
     reg [2:0] fs_a0=0,fs_a1=0,fs_b0=0,fs_b1=0;
 `define RECOVERY_COVER(N,L,FS) \
     always @(posedge N.node.lane``L``_rx_clk) begin \
-        if(N.node.endpoint.rx_path.lane``L``_epoch_pulse && (N.node.endpoint.rx_path.demux``L.state!=0 || \
-           N.node.endpoint.rx_path.demux``L.header_count!=0)) restarts_in_frame=restarts_in_frame+1; \
-        FS<=N.node.lane``L``_framer.state; \
-        if(N.node.lane``L``_framer.state==3'd2 && FS!=3'd2 && !N.session_active) \
+        if(N.node.endpoint.rx_path.lane``L``_epoch_pulse && (N.node.endpoint.rx_path.byte_front.demux``L``.state!=0 || \
+           N.node.endpoint.rx_path.byte_front.demux``L``.header_count!=0)) restarts_in_frame=restarts_in_frame+1; \
+        FS<=N.node.byte_front.lane``L``_framer.state; \
+        if(N.node.byte_front.lane``L``_framer.state==3'd2 && FS!=3'd2 && !N.session_active) \
             relaxed_header_rejects=relaxed_header_rejects+1; \
     end
+    // Same events on the word parser front end: an epoch pulse inside a
+    // frame, and a header check that fails while the session is not active.
+`define RECOVERY_COVER_WORD(N,L) \
+    always @(posedge N.node.lane``L``_rx_clk) begin \
+        if(N.node.endpoint.rx_path.lane``L``_epoch_pulse && \
+           N.node.endpoint.rx_path.ring_store.lane``L``_word_parser.lane``L``_parser.in_frame) restarts_in_frame=restarts_in_frame+1; \
+        if(!N.node.endpoint.rx_path.ring_store.lane``L``_word_parser.lane``L``_parser.rst && \
+           N.node.endpoint.rx_path.ring_store.lane``L``_word_parser.lane``L``_parser.header_fail && !N.session_active) \
+            relaxed_header_rejects=relaxed_header_rejects+1; \
+    end
+    generate if (RXLANE == 0) begin : cover_byte
     `RECOVERY_COVER(node_a,0,fs_a0) `RECOVERY_COVER(node_a,1,fs_a1)
     `RECOVERY_COVER(node_b,0,fs_b0) `RECOVERY_COVER(node_b,1,fs_b1)
+    end else begin : cover_word
+    `RECOVERY_COVER_WORD(node_a,0) `RECOVERY_COVER_WORD(node_a,1)
+    `RECOVERY_COVER_WORD(node_b,0) `RECOVERY_COVER_WORD(node_b,1)
+    end endgenerate
 
     // Credit monitor: within one session, a sender's remote limits never
     // exceed the peer receiver's local limits (which only grow in a session).
@@ -426,8 +443,11 @@ module tb_bonded_lane_error_recovery #(
             target ? "B" : "A", target ? "higher" : "lower", kind, seen, drops_a-d0_a, drops_b-d0_b,
             (t_up-t_inj)/1000.0, (t_traffic-t_inj)/1000.0, rx_pkts_a-p0_a, rx_pkts_b-p0_b, STAY_US, gaps_a-g0_a, gaps_b-g0_b);
         // Node sources (see bonded_two_lane_node): bit 2+LANE is the framer
-        // of the lane, bit 4+4*LANE its DATA decoder.
-        want=(kind==2) ? 17'd4<<LANE : 17'd16<<(4*LANE);
+        // of the lane, bit 4+4*LANE its DATA decoder, bit 5+4*LANE its
+        // framing (demultiplexer, or the word parser's framing checks, which
+        // also report a truncated frame).
+        if(RXLANE!=0) want=(kind==1 || kind==2) ? 17'd32<<(4*LANE) : 17'd16<<(4*LANE);
+        else want=(kind==2) ? 17'd4<<LANE : 17'd16<<(4*LANE);
         if((seen & want)==0) $fatal(1,"FAIL: error source %05x not reported during the session (seen %05x)", want, seen);
         if(kind==3 && NEG!=2 && relaxed_header_rejects==h0)
             $fatal(1,"FAIL: the corrupted header did not reach a framer outside a session");

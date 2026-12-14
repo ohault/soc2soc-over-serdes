@@ -56,7 +56,9 @@ frame word can carry seven data bytes and continuation words eight.
 The RX adapter removes control characters and emits data words with a keep
 mask and SOP indication. An idle comma word has no data bytes and is not
 reported as an SOP. The v0 header length and CRC determine the logical EOP. The wire parser still validates the v0 header CRC,
-length and frame CRC; the PHY comma does not replace protocol-level checks.
+length and frame CRC; the PHY comma does not replace protocol-level checks. The stall-free lane parser (`bonded_lane_rx_parser`, `RX_LANE_IMPL=1`)
+relies on the SOP mark to find a frame start, so it needs no magic search
+and no header replay; it still checks the magic and every CRC.
 
 ## Clock-domain boundary
 

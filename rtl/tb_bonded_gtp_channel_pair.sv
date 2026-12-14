@@ -16,7 +16,9 @@
 // PHY or frame error, and packets received and checked in both directions.
 module tb_bonded_gtp_channel_pair #(parameter integer PHY_RX_FIFO_DEPTH=64,
                                     parameter integer GAP_CYCLES=112,
-                                    parameter integer RXIMPL=0);
+                                    parameter integer RXIMPL=0,
+    // RX lane front end of the nodes (RX_LANE_IMPL; 1 needs RXIMPL=1).
+    parameter integer RXLANE=0);
     reg bond_a=0,bond_b=0,a_tx0=0,a_tx1=0,b_tx0=0,b_tx1=0;
     always #5      bond_a=~bond_a;
     always #5.0007 bond_b=~bond_b;
@@ -72,7 +74,7 @@ module tb_bonded_gtp_channel_pair #(parameter integer PHY_RX_FIFO_DEPTH=64,
     always @(posedge bond_b) if(b_rxv && b_rxe) rx_pkts_b=rx_pkts_b+1;
 
     bonded_two_lane_phy_word_node #(
-        .RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2),.PHY_DATA_BYTES_PER_WORD(1),
+        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2),.PHY_DATA_BYTES_PER_WORD(1),
         .PHY_RX_FIFO_DEPTH(PHY_RX_FIFO_DEPTH),.RX_PHY_STALLABLE(0),
         .LOCAL_PEER_ID(64'd1),.EXPECTED_PEER_ID(64'd2),.SESSION_ID(64'd1),.PROFILE_ID(16'd1),
         .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.PING_INTERVAL_CYCLES(32'd15000)
@@ -98,7 +100,7 @@ module tb_bonded_gtp_channel_pair #(parameter integer PHY_RX_FIFO_DEPTH=64,
     );
 
     bonded_two_lane_phy_word_node #(
-        .RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2),.PHY_DATA_BYTES_PER_WORD(1),
+        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2),.PHY_DATA_BYTES_PER_WORD(1),
         .PHY_RX_FIFO_DEPTH(PHY_RX_FIFO_DEPTH),.RX_PHY_STALLABLE(0),
         .LOCAL_PEER_ID(64'd2),.EXPECTED_PEER_ID(64'd1),.SESSION_ID(64'd1),.PROFILE_ID(16'd1),
         .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.PING_INTERVAL_CYCLES(32'd15000)

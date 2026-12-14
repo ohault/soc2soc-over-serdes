@@ -36,6 +36,10 @@ module bonded_two_lane_node #(
     // RX payload store (see bonded_two_lane_rx); 0 is the slot store, 1 the
     // per-lane packet rings, which the other RX_* parameters size.
     parameter integer RX_STORE_IMPL=0,
+    // RX lane front end: 0 = byte stream (elastic FIFO, framer, demux and
+    // decoders); 1 = stall-free parser fed by PHY words (lane*_rx_word_*,
+    // see bonded_lane_rx_parser; needs RX_STORE_IMPL=1).
+    parameter integer RX_LANE_IMPL=0,
     // Application RX port width: 8 (rx_*) or 32 (rx_word_*), see bonded_two_lane_rx.
     parameter integer APP_RX_WIDTH=8,
     parameter integer RX_STORE_WORDS=REORDER_WINDOW*((MAX_PACKET_BYTES+3)/4),
@@ -66,11 +70,16 @@ module bonded_two_lane_node #(
     input wire [7:0] lane0_rx_data,
     // Sticky adapter overrun level; hold until bond_rst_n is asserted.
     input wire lane0_rx_overflow,
+    // PHY words (RX_LANE_IMPL=1): one or two frame bytes, SOP on the frame-start word.
+    input wire lane0_rx_word_valid, input wire lane0_rx_word_sop,
+    input wire [1:0] lane0_rx_word_keep, input wire [15:0] lane0_rx_word_data,
     input wire lane1_rx_clk,input wire lane1_rx_rst_n,
     input wire lane1_rx_valid,output wire lane1_rx_ready,
     input wire [7:0] lane1_rx_data,
     // Sticky adapter overrun level; hold until bond_rst_n is asserted.
     input wire lane1_rx_overflow,
+    input wire lane1_rx_word_valid, input wire lane1_rx_word_sop,
+    input wire [1:0] lane1_rx_word_keep, input wire [15:0] lane1_rx_word_data,
 
     input wire tx_valid,output wire tx_ready,
     input wire [DATA_WIDTH-1:0] tx_data,
@@ -214,35 +223,47 @@ module bonded_two_lane_node #(
     wire lane0_raw_valid,lane0_raw_ready,lane1_raw_valid,lane1_raw_ready;
     wire [7:0] lane0_raw_data,lane1_raw_data;
 
-    bonded_sync_byte_fifo #(.DEPTH(RX_ELASTIC_DEPTH)) lane0_rx_elastic (
-        .clk(lane0_rx_clk),.rst(lane0_rx_local_reset),
-        .in_valid(lane0_rx_valid),.in_ready(lane0_rx_ready),.in_data(lane0_rx_data),
-        .out_valid(lane0_raw_valid),.out_ready(lane0_raw_ready),.out_data(lane0_raw_data),
-        .full(),.empty()
-    );
-    bonded_sync_byte_fifo #(.DEPTH(RX_ELASTIC_DEPTH)) lane1_rx_elastic (
-        .clk(lane1_rx_clk),.rst(lane1_rx_local_reset),
-        .in_valid(lane1_rx_valid),.in_ready(lane1_rx_ready),.in_data(lane1_rx_data),
-        .out_valid(lane1_raw_valid),.out_ready(lane1_raw_ready),.out_data(lane1_raw_data),
-        .full(),.empty()
-    );
     wire lane0_endpoint_rx_error,lane1_endpoint_rx_error;
     wire [8:0] endpoint_debug_rx_error_sources;
 
-    bonded_wire_rx_framer #(.MAX_FRAME_BODY(MAX_PACKET_BYTES+4)) lane0_framer (
-        .clk(lane0_rx_clk),.rst(lane0_rx_local_reset),.relaxed(lane0_rx_relaxed),
-        .in_valid(lane0_raw_valid),.in_ready(lane0_raw_ready),.in_data(lane0_raw_data),
-        .out_valid(lane0_framed_valid),.out_ready(lane0_framed_ready),
-        .out_data(lane0_framed_data),.out_sop(lane0_framed_sop),.out_eop(lane0_framed_eop),
-        .frame_error(lane0_framer_error)
-    );
-    bonded_wire_rx_framer #(.MAX_FRAME_BODY(MAX_PACKET_BYTES+4)) lane1_framer (
-        .clk(lane1_rx_clk),.rst(lane1_rx_local_reset),.relaxed(lane1_rx_relaxed),
-        .in_valid(lane1_raw_valid),.in_ready(lane1_raw_ready),.in_data(lane1_raw_data),
-        .out_valid(lane1_framed_valid),.out_ready(lane1_framed_ready),
-        .out_data(lane1_framed_data),.out_sop(lane1_framed_sop),.out_eop(lane1_framed_eop),
-        .frame_error(lane1_framer_error)
-    );
+    generate
+    if (RX_LANE_IMPL == 0) begin : byte_front
+        bonded_sync_byte_fifo #(.DEPTH(RX_ELASTIC_DEPTH)) lane0_rx_elastic (
+            .clk(lane0_rx_clk),.rst(lane0_rx_local_reset),
+            .in_valid(lane0_rx_valid),.in_ready(lane0_rx_ready),.in_data(lane0_rx_data),
+            .out_valid(lane0_raw_valid),.out_ready(lane0_raw_ready),.out_data(lane0_raw_data),
+            .full(),.empty()
+        );
+        bonded_sync_byte_fifo #(.DEPTH(RX_ELASTIC_DEPTH)) lane1_rx_elastic (
+            .clk(lane1_rx_clk),.rst(lane1_rx_local_reset),
+            .in_valid(lane1_rx_valid),.in_ready(lane1_rx_ready),.in_data(lane1_rx_data),
+            .out_valid(lane1_raw_valid),.out_ready(lane1_raw_ready),.out_data(lane1_raw_data),
+            .full(),.empty()
+        );
+        bonded_wire_rx_framer #(.MAX_FRAME_BODY(MAX_PACKET_BYTES+4)) lane0_framer (
+            .clk(lane0_rx_clk),.rst(lane0_rx_local_reset),.relaxed(lane0_rx_relaxed),
+            .in_valid(lane0_raw_valid),.in_ready(lane0_raw_ready),.in_data(lane0_raw_data),
+            .out_valid(lane0_framed_valid),.out_ready(lane0_framed_ready),
+            .out_data(lane0_framed_data),.out_sop(lane0_framed_sop),.out_eop(lane0_framed_eop),
+            .frame_error(lane0_framer_error)
+        );
+        bonded_wire_rx_framer #(.MAX_FRAME_BODY(MAX_PACKET_BYTES+4)) lane1_framer (
+            .clk(lane1_rx_clk),.rst(lane1_rx_local_reset),.relaxed(lane1_rx_relaxed),
+            .in_valid(lane1_raw_valid),.in_ready(lane1_raw_ready),.in_data(lane1_raw_data),
+            .out_valid(lane1_framed_valid),.out_ready(lane1_framed_ready),
+            .out_data(lane1_framed_data),.out_sop(lane1_framed_sop),.out_eop(lane1_framed_eop),
+            .frame_error(lane1_framer_error)
+        );
+    end else begin : word_front
+        // The PHY words go to the endpoint's lane parsers; the byte path is unused.
+        assign lane0_rx_ready=1'b1; assign lane1_rx_ready=1'b1;
+        assign lane0_framed_valid=1'b0; assign lane0_framed_data=8'h00;
+        assign lane0_framed_sop=1'b0; assign lane0_framed_eop=1'b0;
+        assign lane1_framed_valid=1'b0; assign lane1_framed_data=8'h00;
+        assign lane1_framed_sop=1'b0; assign lane1_framed_eop=1'b0;
+        assign lane0_framer_error=1'b0; assign lane1_framer_error=1'b0;
+    end
+    endgenerate
 
     bonded_control_manager #(
         .LOCAL_PEER_ID(LOCAL_PEER_ID),.EXPECTED_PEER_ID(EXPECTED_PEER_ID),
@@ -275,7 +296,7 @@ module bonded_two_lane_node #(
         .TX_RATE_BURST_BYTES(TX_RATE_BURST_BYTES),
         .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES),
         .TX_LANE_FIFO_BEATS(TX_LANE_FIFO_BEATS),.LANE_POLICY(LANE_POLICY),.LANE_POLICY_OVERHEAD_BYTES(LANE_POLICY_OVERHEAD_BYTES),
-        .RX_STORE_IMPL(RX_STORE_IMPL),.APP_RX_WIDTH(APP_RX_WIDTH),.RX_STORE_WORDS(RX_STORE_WORDS),
+        .RX_STORE_IMPL(RX_STORE_IMPL),.RX_LANE_IMPL(RX_LANE_IMPL),.APP_RX_WIDTH(APP_RX_WIDTH),.RX_STORE_WORDS(RX_STORE_WORDS),
         .RX_CREDIT_PACKETS(RX_CREDIT_PACKETS),.RX_CREDIT_BYTES(RX_CREDIT_BYTES),
         .RX_DESC_QUEUE_DEPTH(RX_DESC_QUEUE_DEPTH),
         .RX_GAP_TIMEOUT_CYCLES(RX_GAP_TIMEOUT_CYCLES)
@@ -312,6 +333,10 @@ module bonded_two_lane_node #(
         .lane1_rx_clk(lane1_rx_clk),.lane1_rx_rst_n(lane1_rx_rst_n),
         .lane1_rx_valid(lane1_framed_valid),.lane1_rx_ready(lane1_framed_ready),
         .lane1_rx_data(lane1_framed_data),.lane1_rx_sop(lane1_framed_sop),.lane1_rx_eop(lane1_framed_eop),
+        .lane0_rx_word_valid(lane0_rx_word_valid),.lane0_rx_word_sop(lane0_rx_word_sop),
+        .lane0_rx_word_keep(lane0_rx_word_keep),.lane0_rx_word_data(lane0_rx_word_data),
+        .lane1_rx_word_valid(lane1_rx_word_valid),.lane1_rx_word_sop(lane1_rx_word_sop),
+        .lane1_rx_word_keep(lane1_rx_word_keep),.lane1_rx_word_data(lane1_rx_word_data),
         .tx_packet_error(tx_packet_error),
         .lane0_tx_frame_error(lane0_tx_frame_error),.lane1_tx_frame_error(lane1_tx_frame_error),
         .lane0_rx_frame_error(lane0_endpoint_rx_error),.lane1_rx_frame_error(lane1_endpoint_rx_error),

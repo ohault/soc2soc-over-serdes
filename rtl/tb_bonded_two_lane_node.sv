@@ -133,7 +133,7 @@ module tb_bonded_two_lane_node #(parameter integer RXIMPL=0);
    $fatal(1,"PHY RX overrun did not invalidate the bonded session");
   wait(node_a.lane0_session_drop_pulse);
   @(posedge a_rx0); #1;
-  if(node_a.lane0_framer.state!==3'd0 || node_a.lane0_rx_local_reset)
+  if(node_a.byte_front.lane0_framer.state!==3'd0 || node_a.lane0_rx_local_reset)
    $fatal(1,"session-drop event did not flush the raw RX framer");
   $display("PASS: autonomous two-node HELLO/READY, both DATA lanes, independent clocks and PHY-overrun flush");
   $finish;

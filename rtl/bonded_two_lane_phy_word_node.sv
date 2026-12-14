@@ -40,6 +40,9 @@ module bonded_two_lane_phy_word_node #(
     // RX payload store (see bonded_two_lane_rx) and whether its errors end
     // the session (see bonded_two_lane_node).
     parameter integer RX_STORE_IMPL=0,
+    // RX lane front end (see bonded_two_lane_node): 1 = stall-free parser fed
+    // by the decoded PHY words (2-symbol words and RX_STORE_IMPL=1 only).
+    parameter integer RX_LANE_IMPL=0,
     // Application RX port width: 8 (rx_*) or 32 (rx_word_*), see bonded_two_lane_rx.
     parameter integer APP_RX_WIDTH=8,
     parameter integer RX_STORE_WORDS=REORDER_WINDOW*((MAX_PACKET_BYTES+3)/4),
@@ -110,6 +113,13 @@ module bonded_two_lane_phy_word_node #(
     wire lane0_rx_symbol_error,lane1_rx_symbol_error;
     wire lane0_rx_gearbox_error,lane1_rx_gearbox_error;
     wire [12:0] node_debug_rx_error_sources;
+    wire lane0_rxw_valid,lane0_rxw_sop,lane1_rxw_valid,lane1_rxw_sop;
+    wire [SYMBOLS_PER_WORD-1:0] lane0_rxw_keep,lane1_rxw_keep;
+    wire [SYMBOLS_PER_WORD*8-1:0] lane0_rxw_data,lane1_rxw_data;
+    initial begin
+        if(RX_LANE_IMPL!=0 && SYMBOLS_PER_WORD!=2)
+            $error("RX_LANE_IMPL=1 needs SYMBOLS_PER_WORD=2");
+    end
 
     bonded_two_lane_node #(
         .DATA_WIDTH(DATA_WIDTH),.KEEP_WIDTH(KEEP_WIDTH),
@@ -126,7 +136,7 @@ module bonded_two_lane_phy_word_node #(
         .TX_RATE_BURST_BYTES(TX_RATE_BURST_BYTES),
         .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES),
         .TX_LANE_FIFO_BEATS(TX_LANE_FIFO_BEATS),.LANE_POLICY(LANE_POLICY),.LANE_POLICY_OVERHEAD_BYTES(LANE_POLICY_OVERHEAD_BYTES),
-        .RX_STORE_IMPL(RX_STORE_IMPL),.APP_RX_WIDTH(APP_RX_WIDTH),.RX_STORE_WORDS(RX_STORE_WORDS),
+        .RX_STORE_IMPL(RX_STORE_IMPL),.RX_LANE_IMPL(RX_LANE_IMPL),.APP_RX_WIDTH(APP_RX_WIDTH),.RX_STORE_WORDS(RX_STORE_WORDS),
         .RX_CREDIT_PACKETS(RX_CREDIT_PACKETS),.RX_CREDIT_BYTES(RX_CREDIT_BYTES),
         .RX_DESC_QUEUE_DEPTH(RX_DESC_QUEUE_DEPTH),
         .RX_GAP_TIMEOUT_CYCLES(RX_GAP_TIMEOUT_CYCLES),
@@ -146,9 +156,13 @@ module bonded_two_lane_phy_word_node #(
         .lane0_rx_clk(lane0_rx_clk),.lane0_rx_rst_n(lane0_rx_rst_n),
         .lane0_rx_valid(lane0_byte_rx_valid),.lane0_rx_ready(lane0_byte_rx_ready),
         .lane0_rx_data(lane0_byte_rx_data),.lane0_rx_overflow(lane0_rx_fault),
+        .lane0_rx_word_valid(lane0_rxw_valid),.lane0_rx_word_sop(lane0_rxw_sop),
+        .lane0_rx_word_keep(lane0_rxw_keep[1:0]),.lane0_rx_word_data(lane0_rxw_data[15:0]),
         .lane1_rx_clk(lane1_rx_clk),.lane1_rx_rst_n(lane1_rx_rst_n),
         .lane1_rx_valid(lane1_byte_rx_valid),.lane1_rx_ready(lane1_byte_rx_ready),
         .lane1_rx_data(lane1_byte_rx_data),.lane1_rx_overflow(lane1_rx_fault),
+        .lane1_rx_word_valid(lane1_rxw_valid),.lane1_rx_word_sop(lane1_rxw_sop),
+        .lane1_rx_word_keep(lane1_rxw_keep[1:0]),.lane1_rx_word_data(lane1_rxw_data[15:0]),
         .tx_valid(tx_valid),.tx_ready(tx_ready),.tx_data(tx_data),.tx_keep(tx_keep),
         .tx_sop(tx_sop),.tx_eop(tx_eop),
         .rx_valid(rx_valid),.rx_ready(rx_ready),.rx_data(rx_data),
@@ -170,7 +184,7 @@ module bonded_two_lane_phy_word_node #(
         .SYMBOLS_PER_WORD(SYMBOLS_PER_WORD),
         .DATA_BYTES_PER_WORD(PHY_DATA_BYTES_PER_WORD),
         .RX_FIFO_DEPTH(PHY_RX_FIFO_DEPTH),
-        .RX_PHY_STALLABLE(RX_PHY_STALLABLE)
+        .RX_PHY_STALLABLE(RX_PHY_STALLABLE),.RX_WORD_OUT(RX_LANE_IMPL)
     ) lane0_bridge (
         .session_active(session_active),
         .tx_clk(lane0_tx_clk),.tx_rst_n(lane0_tx_rst_n),
@@ -184,7 +198,10 @@ module bonded_two_lane_phy_word_node #(
         .rx_phy_valid(lane0_phy_rx_valid),.rx_phy_ready(lane0_phy_rx_ready),
         .rx_phy_data(lane0_phy_rx_data),.rx_phy_ctrl(lane0_phy_rx_ctrl),
         .rx_byte_valid(lane0_byte_rx_valid),.rx_byte_ready(lane0_byte_rx_ready),
-        .rx_byte_data(lane0_byte_rx_data),.rx_overflow(lane0_rx_overflow),
+        .rx_byte_data(lane0_byte_rx_data),
+        .rx_word_out_valid(lane0_rxw_valid),.rx_word_out_sop(lane0_rxw_sop),
+        .rx_word_out_keep(lane0_rxw_keep),.rx_word_out_data(lane0_rxw_data),
+        .rx_overflow(lane0_rx_overflow),
         .rx_symbol_error(lane0_rx_symbol_error),
         .rx_gearbox_error(lane0_rx_gearbox_error)
     );
@@ -192,7 +209,7 @@ module bonded_two_lane_phy_word_node #(
         .SYMBOLS_PER_WORD(SYMBOLS_PER_WORD),
         .DATA_BYTES_PER_WORD(PHY_DATA_BYTES_PER_WORD),
         .RX_FIFO_DEPTH(PHY_RX_FIFO_DEPTH),
-        .RX_PHY_STALLABLE(RX_PHY_STALLABLE)
+        .RX_PHY_STALLABLE(RX_PHY_STALLABLE),.RX_WORD_OUT(RX_LANE_IMPL)
     ) lane1_bridge (
         .session_active(session_active),
         .tx_clk(lane1_tx_clk),.tx_rst_n(lane1_tx_rst_n),
@@ -206,7 +223,10 @@ module bonded_two_lane_phy_word_node #(
         .rx_phy_valid(lane1_phy_rx_valid),.rx_phy_ready(lane1_phy_rx_ready),
         .rx_phy_data(lane1_phy_rx_data),.rx_phy_ctrl(lane1_phy_rx_ctrl),
         .rx_byte_valid(lane1_byte_rx_valid),.rx_byte_ready(lane1_byte_rx_ready),
-        .rx_byte_data(lane1_byte_rx_data),.rx_overflow(lane1_rx_overflow),
+        .rx_byte_data(lane1_byte_rx_data),
+        .rx_word_out_valid(lane1_rxw_valid),.rx_word_out_sop(lane1_rxw_sop),
+        .rx_word_out_keep(lane1_rxw_keep),.rx_word_out_data(lane1_rxw_data),
+        .rx_overflow(lane1_rx_overflow),
         .rx_symbol_error(lane1_rx_symbol_error),
         .rx_gearbox_error(lane1_rx_gearbox_error)
     );
