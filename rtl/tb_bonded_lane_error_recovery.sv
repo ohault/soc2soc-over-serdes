@@ -39,6 +39,22 @@
 // cases. The run counts these restarts, and the headers rejected outside a
 // session, and fails if it did not exercise both (COVER).
 //
+// Epoch-credit case (EPOCH_CREDIT, after the error cases): both senders stop,
+// so the links carry no DATA and no CREDIT; B then sends one packet, which is
+// corrupted into A (on the lane that carries it, whatever LANE is). A drops
+// its session without cutting a frame of its own, so B is still established
+// when A's new HELLO arrives and adopts the new epoch from its established
+// session (checked). After the recovery, B's application takes one byte
+// every four cycles, a quarter of what A sends, so A's packet window binds
+// (checked). A frame that B queued around the adoption must not advertise the
+// receive limits of the previous session: A would take them as its new grant
+// and overrun B's receiver.
+//
+// In every case a monitor checks, whenever both sessions are active with the
+// same session ID, that what each sender may reserve does not exceed what
+// its peer's receiver grants (remote limits against the peer's local
+// limits, in bytes and packets).
+//
 // NEG=1 flips one bit of one byte given to the scoreboard of B, NEG=2 makes
 // the injector report errors it did not put on the wire: both must fail.
 
@@ -158,6 +174,10 @@ module tb_bonded_lane_error_recovery #(
     // 1: fail unless the run exercised both situations counted below (the
     // first depends on where the frames are when A restarts, hence on BEATS).
     parameter integer COVER=1,
+    // 1: run the epoch-credit case after the error cases.
+    parameter integer EPOCH_CREDIT=1,
+    // Duration of its slow-receiver phase.
+    parameter integer CREDIT_US=200,
     parameter integer NEG=0);
     // PING every 100 us and PONG timeout of 200 us, so that A notices within
     // the run that B has left the session; HELLO and READY resent every 50 us.
@@ -206,7 +226,7 @@ module tb_bonded_lane_error_recovery #(
     wire [31:0] ga_d,gb_d;
     wire ga_s,ga_e,gb_s,gb_e;
 
-`define RECOVERY_NODE(N,PEER,EXP,BCLK,BRST,TXRST,TX0,TX1,RX0,RX1,RXQ,UP,R0,R1,ACT,FLT,CR,TPE,RPE,PTX,PRX,TFE,RFE,DBG,RXV,RXD,RXS,RXE,SEQ,TXR,T0V,T0D,T0C,T1V,T1D,T1C,RR0,RR1,GD,GS,GE) \
+`define RECOVERY_NODE(N,PEER,EXP,BCLK,BRST,TXRST,TX0,TX1,RX0,RX1,RXQ,UP,R0,R1,ACT,FLT,CR,TPE,RPE,PTX,PRX,TFE,RFE,DBG,RXV,RXD,RXS,RXE,SEQ,TXR,T0V,T0D,T0C,T1V,T1D,T1C,RR0,RR1,GD,GS,GE,SEND,RXRDY) \
     bonded_two_lane_phy_word_node #(.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2), \
         .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(64),.RX_PHY_STALLABLE(0),.RX_STORE_IMPL(RXIMPL), \
         .LOCAL_PEER_ID(PEER),.EXPECTED_PEER_ID(EXP),.SESSION_ID(64'd1),.PROFILE_ID(16'd1), \
@@ -223,15 +243,22 @@ module tb_bonded_lane_error_recovery #(
         .lane1_phy_tx_data(T1D),.lane1_phy_tx_ctrl(T1C), \
         .lane1_rx_clk(RX1),.lane1_rx_rst_n(TXRST & RXQ),.lane1_phy_rx_valid(1'b1),.lane1_phy_rx_ready(RR1), \
         .lane1_phy_rx_data(R1[15:0]),.lane1_phy_rx_ctrl(R1[17:16]), \
-        .tx_valid(ACT),.tx_ready(TXR),.tx_data(GD),.tx_keep(4'hf),.tx_sop(GS),.tx_eop(GE), \
-        .rx_valid(RXV),.rx_ready(1'b1),.rx_data(RXD),.rx_sop(RXS),.rx_eop(RXE),.rx_packet_sequence(SEQ), \
+        .tx_valid(ACT && SEND),.tx_ready(TXR),.tx_data(GD),.tx_keep(4'hf),.tx_sop(GS),.tx_eop(GE), \
+        .rx_valid(RXV),.rx_ready(RXRDY),.rx_data(RXD),.rx_sop(RXS),.rx_eop(RXE),.rx_packet_sequence(SEQ), \
         .session_active(ACT),.control_fault(FLT),.rx_credit_error(CR),.tx_packet_error(TPE),.rx_packet_error(RPE), \
         .lane0_phy_tx_error(PTX[0]),.lane1_phy_tx_error(PTX[1]),.lane0_phy_rx_error(PRX[0]),.lane1_phy_rx_error(PRX[1]), \
         .lane0_tx_frame_error(TFE[0]),.lane1_tx_frame_error(TFE[1]),.lane0_rx_frame_error(RFE[0]),.lane1_rx_frame_error(RFE[1]), \
         .debug_rx_error_sources(DBG));
 
-    `RECOVERY_NODE(node_a,64'd1,64'd2,bond_a,bond_rst_n_a,tx_rst_n_a,a_tx0,a_tx1,a_rx0,a_rx1,rxq_a,up_a,r_a0,r_a1,act_a,flt_a,cr_a,tpe_a,rpe_a,ptx_a,prx_a,tfe_a,rfe_a,dbg_a,a_rxv,a_rxd,a_rxs,a_rxe,a_seq,a_txr,a0_txv,a0_txd,a0_txc,a1_txv,a1_txd,a1_txc,a0r,a1r,ga_d,ga_s,ga_e)
-    `RECOVERY_NODE(node_b,64'd2,64'd1,bond_b,bond_rst_n_b,tx_rst_n_b,b_tx0,b_tx1,b_rx0,b_rx1,rxq_b,up_b,r_b0,r_b1,act_b,flt_b,cr_b,tpe_b,rpe_b,ptx_b,prx_b,tfe_b,rfe_b,dbg_b,b_rxv,b_rxd,b_rxs,b_rxe,b_seq,b_txr,b0_txv,b0_txd,b0_txc,b1_txv,b1_txd,b1_txc,b0r,b1r,gb_d,gb_s,gb_e)
+    // Senders and B's application, controlled by the epoch-credit case. A
+    // sender with its stop request set ends the packet in progress, then
+    // stops; send set again with stop still set sends one packet.
+    reg send_a=1,send_b=1,stop_a=0,stop_b=0,slow_b=0;
+    reg [1:0] slow_count=0;
+    always @(posedge bond_b) slow_count<=slow_count+1'b1;
+    wire rdy_b=!slow_b || slow_count==2'd0;
+    `RECOVERY_NODE(node_a,64'd1,64'd2,bond_a,bond_rst_n_a,tx_rst_n_a,a_tx0,a_tx1,a_rx0,a_rx1,rxq_a,up_a,r_a0,r_a1,act_a,flt_a,cr_a,tpe_a,rpe_a,ptx_a,prx_a,tfe_a,rfe_a,dbg_a,a_rxv,a_rxd,a_rxs,a_rxe,a_seq,a_txr,a0_txv,a0_txd,a0_txc,a1_txv,a1_txd,a1_txc,a0r,a1r,ga_d,ga_s,ga_e,send_a,1'b1)
+    `RECOVERY_NODE(node_b,64'd2,64'd1,bond_b,bond_rst_n_b,tx_rst_n_b,b_tx0,b_tx1,b_rx0,b_rx1,rxq_b,up_b,r_b0,r_b1,act_b,flt_b,cr_b,tpe_b,rpe_b,ptx_b,prx_b,tfe_b,rfe_b,dbg_b,b_rxv,b_rxd,b_rxs,b_rxe,b_seq,b_txr,b0_txv,b0_txd,b0_txc,b1_txv,b1_txd,b1_txc,b0r,b1r,gb_d,gb_s,gb_e,send_b,rdy_b)
 
     // Back-to-back packets of BEATS words while the local session is active.
     // Word b of packet p is `RECOVERY_WORD(p,b). A packet cut by a session
@@ -242,10 +269,16 @@ module tb_bonded_lane_error_recovery #(
     assign ga_s=(ba==0), ga_e=(ba==BEATS-1), gb_s=(bb==0), gb_e=(bb==BEATS-1);
     always @(posedge bond_a)
         if(!act_a) begin if(ba!=0) begin ba<=0; pa<=pa+1'b1; end end
-        else if(a_txr) begin ba<=ga_e ? 12'd0 : ba+1'b1; if(ga_e) pa<=pa+1'b1; end
+        else if(a_txr && send_a) begin
+            ba<=ga_e ? 12'd0 : ba+1'b1;
+            if(ga_e) begin pa<=pa+1'b1; if(stop_a) send_a<=1'b0; end
+        end
     always @(posedge bond_b)
         if(!act_b) begin if(bb!=0) begin bb<=0; pb<=pb+1'b1; end end
-        else if(b_txr) begin bb<=gb_e ? 12'd0 : bb+1'b1; if(gb_e) pb<=pb+1'b1; end
+        else if(b_txr && send_b) begin
+            bb<=gb_e ? 12'd0 : bb+1'b1;
+            if(gb_e) begin pb<=pb+1'b1; if(stop_b) send_b<=1'b0; end
+        end
 
     // Session drops, and the packets each node had delivered at its last one.
     reg act_a_d=0,act_b_d=0;
@@ -264,13 +297,13 @@ module tb_bonded_lane_error_recovery #(
 
     // NEG=1: one bit flipped in the 200th byte B delivers after a recovery.
     integer rx_bytes_b=0, neg_at=-1;
-    always @(posedge bond_b) if(act_b && b_rxv) rx_bytes_b=rx_bytes_b+1;
+    always @(posedge bond_b) if(act_b && b_rxv && rdy_b) rx_bytes_b=rx_bytes_b+1;
     wire [7:0] b_rxd_checked=(NEG==1 && rx_bytes_b==neg_at) ? b_rxd^8'h01 : b_rxd;
     tb_bonded_recovery_scoreboard #(.BEATS(BEATS),.MAGIC(MAGIC)) board_a (
         .clk(bond_a),.active(act_a),.valid(a_rxv),.data(a_rxd),.sop(a_rxs),.eop(a_rxe),
         .drop_events(drop_events),.packets(rx_pkts_a),.gaps(gaps_a),.cuts(cuts_a),.bad(bad_a));
     tb_bonded_recovery_scoreboard #(.BEATS(BEATS),.MAGIC(MAGIC)) board_b (
-        .clk(bond_b),.active(act_b),.valid(b_rxv),.data(b_rxd_checked),.sop(b_rxs),.eop(b_rxe),
+        .clk(bond_b),.active(act_b),.valid(b_rxv && rdy_b),.data(b_rxd_checked),.sop(b_rxs),.eop(b_rxe),
         .drop_events(drop_events),.packets(rx_pkts_b),.gaps(gaps_b),.cuts(cuts_b),.bad(bad_b));
 
     // Error sources each node reports while its session is active.
@@ -298,6 +331,30 @@ module tb_bonded_lane_error_recovery #(
     `RECOVERY_COVER(node_a,0,fs_a0) `RECOVERY_COVER(node_a,1,fs_a1)
     `RECOVERY_COVER(node_b,0,fs_b0) `RECOVERY_COVER(node_b,1,fs_b1)
 
+    // Credit monitor: within one session, a sender's remote limits never
+    // exceed the peer receiver's local limits (which only grow in a session).
+    integer credit_violations=0;
+`define RECOVERY_CREDIT(TX,RX,CLK,NAME) \
+    always @(posedge CLK) if(TX.session_active && RX.session_active && \
+        TX.node.control_manager.active_session_id==RX.node.control_manager.active_session_id && \
+        (TX.node.remote_packet_limit>RX.node.local_packet_limit || \
+         TX.node.remote_byte_limit>RX.node.local_byte_limit)) begin \
+        if(credit_violations<3) \
+            $display("%9.1f us %0s: remote limits %0d bytes, %0d packets above the peer's grant %0d bytes, %0d packets (session %0d)", \
+                $realtime/1000.0, NAME, TX.node.remote_byte_limit, TX.node.remote_packet_limit, \
+                RX.node.local_byte_limit, RX.node.local_packet_limit, TX.node.control_manager.active_session_id); \
+        credit_violations=credit_violations+1; \
+    end
+    `RECOVERY_CREDIT(node_a,node_b,bond_a,"A->B") `RECOVERY_CREDIT(node_b,node_a,bond_b,"B->A")
+
+    // Epoch adoptions by B from an established session, and cycles in which
+    // A's sender has reserved its whole packet window.
+    integer adopts_established=0, window_full_cycles=0;
+    always @(posedge bond_b) if(node_b.node.control_manager.peer_epoch_adopt &&
+        node_b.node.control_manager.session_established) adopts_established=adopts_established+1;
+    always @(posedge bond_a) if(act_a && node_a.node.endpoint.tx_path.credit_accounting.tx_reserved_packets==
+        node_a.node.endpoint.tx_path.credit_accounting.remote_packet_limit) window_full_cycles=window_full_cycles+1;
+
     task show(input [8*40-1:0] what); begin
         $display("%9.1f us %0s: act=%b%b flt=%b%b rfe=%b/%b prx=%b/%b dbg=%05x/%05x sid A=%0d B=%0d drops A=%0d B=%0d | pkts A rx=%0d B rx=%0d",
             $realtime/1000.0, what, act_a,act_b,flt_a,flt_b,rfe_a,rfe_b,prx_a,prx_b,dbg_a,dbg_b,
@@ -309,6 +366,9 @@ module tb_bonded_lane_error_recovery #(
     task check_data; begin
         if(bad_a!=0 || bad_b!=0) begin
             show("data"); $fatal(1,"FAIL: delivered data mismatch (A %0d, B %0d)", bad_a, bad_b);
+        end
+        if(credit_violations!=0) begin
+            show("credit"); $fatal(1,"FAIL: a sender's remote limits exceeded its peer's receive grant (%0d cycles)", credit_violations);
         end
     end endtask
 
@@ -380,6 +440,52 @@ module tb_bonded_lane_error_recovery #(
         cases=cases+1;
     end endtask
 
+    integer a0_adopt, w0;
+    task epoch_credit_case; begin
+        if(!(act_a && act_b) || any_error) begin show("before the epoch-credit case"); $fatal(1,"FAIL: link not clean before the epoch-credit case"); end
+        d0_a=drops_a; d0_b=drops_b; g0_a=gaps_a; g0_b=gaps_b; a0_adopt=adopts_established;
+        // Both senders end their packet and stop; after 40 us every CREDIT
+        // (sent at the latest 2000 cycles after a change) has gone out.
+        stop_a=1; stop_b=1;
+        k=0; while((send_a || send_b) && k<1000) begin #100; k=k+1; end
+        if(send_a || send_b) begin show("senders"); $fatal(1,"FAIL: the senders did not stop"); end
+        #40000; check_data;
+        // One packet from B, corrupted into A on whichever lane carries it.
+        inj_kind=2'd0; inj_arm=4'b0011;
+        send_b=1;
+        k=0; while((inj_done & inj_arm)==0 && k<200) begin #1000; k=k+1; end
+        if((inj_done & inj_arm)==0) begin show("no DATA frame"); $fatal(1,"FAIL: no DATA frame to corrupt in the epoch-credit case"); end
+        t_inj=$realtime; inj_arm=0;
+        k=0; while(!(drops_a>d0_a && drops_b>d0_b && act_a && act_b) && k<RECOVER_US*10) begin #100; k=k+1; check_data; end
+        if(k>=RECOVER_US*10) begin show("not recovered"); $fatal(1,"FAIL: epoch-credit case: no recovery in %0d us", RECOVER_US); end
+        t_up=$realtime;
+        if(adopts_established==a0_adopt)
+            $fatal(1,"FAIL: epoch-credit case: B did not adopt the new epoch from an established session");
+        // A sends at the paced rate, B's application takes a quarter of it.
+        #1000;
+        slow_b=1; w0=window_full_cycles; p0_a=rx_pkts_a; p0_b=rx_pkts_b;
+        stop_a=0; stop_b=0; send_a=1; send_b=1;
+        repeat(CREDIT_US) begin
+            #1000; check_data;
+            if(!act_a || !act_b || any_error) begin
+                show("not stable");
+                $fatal(1,"FAIL: epoch-credit case: session lost or error flag %0.1f us into the slow-receiver phase (session drops A=%0d B=%0d)",
+                    ($realtime-t_up)/1000.0, drops_a-d0_a, drops_b-d0_b);
+            end
+        end
+        slow_b=0;
+        $display("epoch-credit case: B adopted the new epoch from its established session %0d times, both active %0.1f us after the error; slow receiver: %0d/%0d packets in %0d us, A's packet window full in %0d cycles",
+            adopts_established-a0_adopt, (t_up-t_inj)/1000.0, rx_pkts_a-p0_a, rx_pkts_b-p0_b, CREDIT_US, window_full_cycles-w0);
+        if(drops_a-d0_a!=1 || drops_b-d0_b!=1)
+            $fatal(1,"FAIL: epoch-credit case: %0d session drops on A and %0d on B, expected 1 and 1", drops_a-d0_a, drops_b-d0_b);
+        if(window_full_cycles==w0) $fatal(1,"FAIL: epoch-credit case: A's packet window never bound");
+        // B's application takes 25 bytes per microsecond: ask for half of it.
+        if(rx_pkts_b-p0_b<CREDIT_US*25/(8*BEATS) || rx_pkts_a-p0_a<CREDIT_US*90/(16*BEATS))
+            $fatal(1,"FAIL: epoch-credit case: traffic too slow");
+        if(gaps_a-g0_a>1 || gaps_b-g0_b>1) $fatal(1,"FAIL: epoch-credit case: more than one gap in a direction");
+        cases=cases+1;
+    end endtask
+
     integer target, kind;
     initial begin
         #200; tx_rst_n_a=1; bond_rst_n_a=1; #3000; tx_rst_n_b=1; bond_rst_n_b=1;
@@ -390,6 +496,7 @@ module tb_bonded_lane_error_recovery #(
         for(target=0;target<2;target=target+1)
             for(kind=0;kind<4;kind=kind+1)
                 if(TARGETS[target] && KINDS[kind]) run_case(target,kind);
+        if(EPOCH_CREDIT!=0) epoch_credit_case;
         check_data;
         if(cases==0) $fatal(1,"FAIL: no case selected");
         $display("coverage: %0d epoch restarts of A inside a frame, %0d headers rejected outside a session",

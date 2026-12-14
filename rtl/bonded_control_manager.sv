@@ -410,7 +410,14 @@ module bonded_control_manager #(
             if(session_established && !ping_pending && ping_interval_age<PING_INTERVAL_CYCLES)
                 ping_interval_age<=ping_interval_age+1'b1;
 
-            if(!fault && !tx_pending) begin
+            // An epoch transition drops the session, and the node resets the
+            // RX credit manager on that: local_*_limit carry the new epoch's
+            // grant only from the second edge after the transition. Queue
+            // nothing in the transition cycle or the next one, or the frame
+            // would leave under the new session ID with the previous
+            // session's cumulative limits (which the peer takes as its new
+            // grant) or a PING/PONG of the previous session.
+            if(!fault && !tx_pending && !epoch_transition && !session_changed) begin
                 if(all_lanes_up && !hello_sent) queue_hello();
                 else if(all_lanes_up && hello_sent && hello_seen==2'b11 && !ready_sent && !ready_queued)
                     queue_ready();
