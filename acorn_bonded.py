@@ -37,8 +37,8 @@ class BondedAcornSoC(SoC2SoC):
         tester_gap=0,
         tester_packet_bytes=64,
         tx_rate_percent=90,
-        rx_store_impl=0,
-        rx_fatal_store_errors=False,
+        rx_store_impl=1,
+        rx_fatal_store_errors=True,
         **kwargs,
     ):
         if not (64 <= max_payload <= 4096):
@@ -169,8 +169,8 @@ def main():
     parser.add_target_argument("--tester-gap", default=0, type=int, help="Idle cycles after each test packet (0: back to back; the DATA pacing keeps the receiver from overflowing).")
     parser.add_target_argument("--tester-packet-bytes", default=64, type=int, help="Test packet size in bytes (multiple of 4, 4 to 4096), or 0 for mixed sizes from 4 to 4096 (see BondedPatternTester.MIXED_SIZES).")
     parser.add_target_argument("--tx-rate-percent", default=90, type=int, help="DATA pacing in percent of one payload byte per sys cycle (the peer's receive rate); 0 disables it, which lets large packets overflow the peer's PHY RX FIFO.")
-    parser.add_target_argument("--rx-store-impl", default=0, type=int, choices=[0, 1], help="RX payload store: 0 = frame buffer per lane and slot store, 1 = packet ring per lane written as frames arrive (see rtl/bonded_two_lane_rx.sv). The two interoperate.")
-    parser.add_target_argument("--rx-fatal-store-errors", action="store_true", help="End the session on an RX packet or credit error instead of only reporting it (see rtl/bonded_two_lane_node.sv).")
+    parser.add_target_argument("--rx-store-impl", default=1, type=int, choices=[0, 1], help="RX payload store: 1 (default) = packet ring per lane written as frames arrive, 0 = frame buffer per lane and slot store (see rtl/bonded_two_lane_rx.sv). The two interoperate.")
+    parser.add_target_argument("--rx-fatal-store-errors", default=1, type=int, choices=[0, 1], help="1 (default): end the session on an RX packet or credit error; 0: only report it (see rtl/bonded_two_lane_node.sv).")
     for lane in (0, 1):
         tx, rx = SFP_POLARITIES[lane]
         parser.add_target_argument(f"--sfp{lane}-tx-polarity", default=tx, type=int, choices=[0, 1])
@@ -206,7 +206,7 @@ def main():
         tester_packet_bytes=args.tester_packet_bytes,
         tx_rate_percent=args.tx_rate_percent,
         rx_store_impl=args.rx_store_impl,
-        rx_fatal_store_errors=args.rx_fatal_store_errors,
+        rx_fatal_store_errors=bool(args.rx_fatal_store_errors),
         **parser.soc_argdict,
     )
 

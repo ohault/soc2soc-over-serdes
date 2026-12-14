@@ -229,3 +229,37 @@ lane releases a frame only once it is complete and validated: a cut-through lane
 released as it arrives, the packet discarded in the reorder store if its CRC fails) would remove both
 the stall and the need for the deep FIFO.
 
+#### RX commit ring (stage 1 of the throughput roadmap) and a PHY TX error loop (2026-12-14)
+
+`RX_STORE_IMPL=1` replaces each lane decoder's frame buffer, the per-byte DATA CDC and the slot store by
+a per-lane dual-clock packet ring written as frames arrive and committed only after every frame check
+passes, and a bonding-clock merge on packet_sequence (`rtl/bonded_packet_ring.sv`,
+`rtl/bonded_wire_rx_lane_store.sv`, `rtl/bonded_packet_rx_merge.sv` and their benches). The lane no
+longer stalls while a frame is output. Out-of-context implementation of `bonded_two_lane_rx`: lane
+clocks +1.22 ns, bonding clock +1.79 ns, 8 RAMB36 per ring. Full images (A / B): WNS +0.545 / +0.090 ns
+(mixed tester), +0.546 / +0.516 ns (64-byte tester, with the TX fix below); block RAM 39.5 tiles.
+
+Fixes found on the way, all applying to the default build:
+- RX framer and demux latched frame errors while the session was down; on the lower-ID peer an epoch
+  restart inside a frame then looped the session (simulation: 308 drops per node in 1 ms, no recovery).
+- After an epoch change the higher-ID peer could send the previous session's cumulative limits under
+  the new session ID, and the peer then overran the receive grant (simulation).
+- **PHY TX error loop (hardware).** One-sided resets of B left A dropping its session about 70 000
+  times per second, at resets 68 and 18 of two runs, until a SoC reset of A (a reset of B did not clear
+  it). A's sticky PHY TX error bit was set (lane 1, then lane 0) and no RX error source. The TX packer
+  error and the adapter's TX symbol error were sticky across session drops, so an error raised while
+  the session was down dropped every later session; both are now cleared while the session is down
+  (`rtl/bonded_byte_to_phy_word.sv`, `rtl/bonded_phy_8b10b_word_adapter.sv`,
+  `rtl/tb_bonded_lane_tx_error_session.sv`). This is likely what left A stuck on 2026-12-12.
+
+Hardware, back-to-back traffic, `RX_STORE_IMPL=1`:
+
+| Run | Result |
+|-----|--------|
+| Mixed sizes, store errors reported only, 300 s | **71.5 MB/s per direction** (57 with the slot store), 28.2 M packets each way, no error |
+| 64 bytes, store errors fatal, 300 s | **90.0 MB/s per direction** (80 with the slot store), 422 M packets each way, no error |
+| One-sided resets, before the TX fix | loop at reset 68/100, and at 18/100 in a second run |
+| One-sided resets, with the TX fix | **200/200 recovered**, then 120 s at 90.1 MB/s, no error |
+
+The Acorn target now defaults to `--rx-store-impl=1 --rx-fatal-store-errors=1`.
+
