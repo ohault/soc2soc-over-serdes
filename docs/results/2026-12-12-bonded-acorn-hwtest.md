@@ -302,3 +302,26 @@ limited by the sender: `bonded_packet_tx` sends one packet at a time into 256-by
 two lanes do not overlap on large packets (stage 4 of the roadmap: per-lane packet FIFOs and a
 least-loaded lane choice).
 
+
+#### Per-lane TX packet FIFO and byte-deficit lane choice (stage 4, 2026-12-14)
+
+Each lane gets a 1024-beat (4 KB) FIFO in its TX clock, in block RAM behind the unchanged 64-entry
+asynchronous lane FIFO (`TX_LANE_FIFO_BEATS`, new `bonded_sync_word_fifo`), so the scheduler hands a whole
+packet to one lane and moves on to the other while the first is still sending it. Each packet goes to the
+lane with fewer bytes sent so far (`LANE_POLICY=1`; strict alternation stays available as 0). The peer's
+packet-ring receiver accepts any lane order, so the profile is unchanged. Images: WNS +0.14 to +0.66 ns,
+block RAM 60.5 tiles (55.5 before).
+
+| Run (back-to-back traffic, unpaced) | Per direction | Stage 3 | Errors |
+|-------------------------------------|---------------|---------|--------|
+| 4096 bytes, 300 s | **197.3 MB/s** (48.2 k pkt/s, 14.4 M packets each way) | 100.1 (stage 2) | none |
+| Mixed 4 B..4 KB, 300 s | **191.6 MB/s** (251 k pkt/s, 75 M packets each way) | 93.9 | none |
+| 64 bytes, 300 s | 120.7 MB/s (1.89 M pkt/s, 566 M packets each way) | 120.7 | none |
+| 256 bytes, 300 s | 178.8 MB/s (699 k pkt/s, 210 M packets each way) | 178.9 | none |
+| One-sided resets (mixed images, 4 KB packets in the FIFOs) | **200/200 recovered** | 200/200 | none |
+
+Simulation: 4 KB 190.3, mixed 179.0 (180.4 with strict alternation: the tester's size pattern balances
+the lanes), 64 / 256 bytes 120.7 / 179.2 MB/s; alternating 4 KB and 4-byte packets 95.7 MB/s with strict
+alternation and 164.4 with the byte-deficit choice; one-sided resets with 4 KB packets and the FIFOs. Large
+packets are now limited by the byte-serial lane encoder, which spends one dead cycle per 32-bit beat
+(stage 6 of the roadmap); small packets by the RX framer and demux (stage 5: a stall-free lane parser).

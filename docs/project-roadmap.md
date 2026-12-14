@@ -139,8 +139,10 @@ it does not establish vendor timing closure or hardware operation.
    4 KB TX FIFO per lane in the lane clock (`TX_LANE_FIFO_BEATS=1024`) and the
    byte-deficit lane choice (`LANE_POLICY=1`) give 190 MB/s at 4 KB and
    179 MB/s mixed per direction in simulation; alternating 4 KB and 4-byte
-   packets go from 96 MB/s (strict alternation) to 164 MB/s. Next (stage 5):
-   the encoder's dead cycle per 32-bit beat and the byte-serial lane path.
+   packets go from 96 MB/s (strict alternation) to 164 MB/s. On hardware:
+   197 MB/s at 4 KB and 192 MB/s mixed per direction, 200/200 one-sided
+   resets. Next: a stall-free RX lane parser (stage 5), then the encoder's
+   dead cycle per 32-bit beat (stage 6).
 4. Widen the entire datapath for full-rate operation: TX/RX wire framing and
    CRC, CONTROL/DATA arbitration, per-lane CDC, packet reorder/reassembly and
    the logical application RX interface. Add sustained-rate regressions for
