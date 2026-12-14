@@ -263,3 +263,23 @@ Hardware, back-to-back traffic, `RX_STORE_IMPL=1`:
 
 The Acorn target now defaults to `--rx-store-impl=1 --rx-fatal-store-errors=1`.
 
+#### No pacing in front of the packet-ring receiver (stage 2, 2026-12-14)
+
+With the packet-ring receiver the Acorn target sends DATA unpaced (`--tx-rate-percent` defaults to 0),
+with 32 packets in flight, a 16384-word ring per lane (byte grant 65408: 15 packets of 4 KB), a 64-entry
+descriptor queue, CREDIT every 16 packets / 8 KB / 20 us, and PROFILE_ID 2, so that a peer whose receiver
+still needs pacing refuses the session at HELLO (checked in simulation). The 8-bit application port, one
+byte per 100 MHz cycle, is now the only limit. Images: WNS +0.26 to +0.75 ns, block RAM 55.5 tiles.
+
+| Run (back-to-back traffic) | Per direction | Before (stage 1) | Errors |
+|----------------------------|---------------|------------------|--------|
+| 64 bytes, 300 s | **100.1 MB/s** (1.56 M pkt/s, 469 M packets each way) | 90.0 | none |
+| 4096 bytes, 300 s | **100.1 MB/s** (24.4 k pkt/s, 7.3 M packets each way) | 90.0 | none |
+| Mixed 4 B..4 KB, 300 s | **93.9 MB/s** (123 k pkt/s, 37 M packets each way) | 71.5 | none |
+| One-sided resets (64-byte images) | **200/200 recovered** | 200/200 | none |
+
+Simulation of the same configuration: 100.0 MB/s from 64 bytes to 4 KB, mixed 86.7; high-water marks
+PHY RX FIFO 1 word, elastic FIFO 401 bytes, rings 8185 of 16384 words (after a 1 ms application stop).
+The 4 KB run recorded one GTP TX init restart on A (`bond_gtp_restarts` 0x1) without a session drop,
+most likely during the loading of the images.
+

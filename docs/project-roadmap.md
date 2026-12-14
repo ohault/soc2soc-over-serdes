@@ -28,7 +28,7 @@ is an integration option, not a dependency of the bonding core.
 | Gowin 8b/10b FIFO mapper | Implemented; 4/8-symbol mapping regressions added | Maps 40/44-bit and 80/88-bit Gowin interfaces, including disparity and decoder-error flags |
 | Per-lane PHY bridge | Integrated as generic RTL | Independent TX/recovered-RX clocks, word packer/decoder, byte unpacker, session-drop flushing and sticky PHY faults |
 | Two-lane parallel-PHY node wrapper | Integrated RTL; CI passing | End-to-end parallel-word PHY tests, session-flush recovery and malformed-symbol fault propagation; no sustained line-rate claim |
-| Board-specific transceiver adapters | Acorn: session, one-sided reset recovery and paced back-to-back traffic validated on hardware at 2.5 Gb/s | Vivado timing met; 300 s soaks at 80 MB/s (64-byte packets) and 90 MB/s (256 and 4096-byte packets) per direction without error, 100/100 one-sided resets recovered ([results](results/2026-12-12-bonded-acorn-hwtest.md)); beyond ~90 MB/s per direction needs a wider RX path; 5.0 Gb/s elaborates only |
+| Board-specific transceiver adapters | Acorn: session, one-sided reset recovery and paced back-to-back traffic validated on hardware at 2.5 Gb/s | Vivado timing met; 300 s soaks at 100 MB/s per direction from 64-byte to 4 KB packets and 94 MB/s with mixed sizes without error, 100/100 one-sided resets recovered ([results](results/2026-12-12-bonded-acorn-hwtest.md)); beyond ~90 MB/s per direction needs a wider RX path; 5.0 Gb/s elaborates only |
 | PCIe / USB 3.x adapters | Future work | Must preserve each protocol's own ordering and flow-control rules |
 
 ## Current top-level RTL
@@ -129,9 +129,11 @@ it does not establish vendor timing closure or hardware operation.
    Done (14 December 2026): the RX commit ring (`RX_STORE_IMPL=1`, now the
    Acorn default with `RX_FATAL_STORE_ERRORS=1`), with the per-lane rule that
    packet_sequence increases: 71.5 MB/s mixed, 90 MB/s at 64 bytes, 200/200
-   one-sided resets on hardware. Next (stage 2 of the throughput roadmap):
-   remove the pacing, with a PROFILE_ID bump so that an older peer refuses
-   the session instead of overflowing.
+   one-sided resets on hardware. Done the same day (stage 2): no pacing in
+   front of the packet-ring receiver, 32 packets in flight, PROFILE_ID 2:
+   100 MB/s per direction from 64 bytes to 4 KB, 94 MB/s mixed, 200/200
+   one-sided resets. The 8-bit application port is the limit; next (stage 3)
+   is a 32-bit RX application port.
 4. Widen the entire datapath for full-rate operation: TX/RX wire framing and
    CRC, CONTROL/DATA arbitration, per-lane CDC, packet reorder/reassembly and
    the logical application RX interface. Add sustained-rate regressions for
