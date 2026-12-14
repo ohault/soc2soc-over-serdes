@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Reconstruct frame SOP/EOP from a raw byte stream. No sideband framing is
 // assumed on the physical serial link. Header CRC16 protects the length field.
+//
+// While relaxed is high (the local session is not active), a header candidate
+// that fails its checks is skipped as usual but frame_error is not latched:
+// the stream is then not aligned on frames (this module restarts inside a
+// frame after a session drop; a peer that drops its session cuts the frame it
+// was sending, even inside its header), and an error latched then would end
+// the next session as soon as it became active.
 module bonded_wire_rx_framer #(
     parameter integer MAX_FRAME_BODY = 4100
 ) (
     input wire clk,
     input wire rst,
+    input wire relaxed,
     input wire in_valid,
     output wire in_ready,
     input wire [7:0] in_data,
@@ -87,7 +95,7 @@ module bonded_wire_rx_framer #(
                         replay_index<=0;
                         state<=ST_REPLAY;
                     end else begin
-                        frame_error<=1'b1;
+                        if(!relaxed) frame_error<=1'b1;
                         scan_index<=1;
                         state<=ST_RESCAN;
                     end

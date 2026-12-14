@@ -28,7 +28,7 @@ module tb_bonded_wire_rx_framer;
  always @(posedge clk) if(!rst && !noise_mode && tx_valid && tx_ready) sent=sent+1;
  assign raw_sop=1'b0;
  assign raw_eop=1'b0;
- bonded_wire_rx_framer #(.MAX_FRAME_BODY(64)) dut(
+ bonded_wire_rx_framer #(.MAX_FRAME_BODY(64)) dut(.relaxed(1'b0),
   .clk(clk),.rst(rst),.in_valid(raw_valid),.in_ready(raw_ready),.in_data(raw_data),
   .out_valid(out_valid),.out_ready(out_ready),.out_data(out_data),.out_sop(out_sop),
   .out_eop(out_eop),.frame_error(frame_error));

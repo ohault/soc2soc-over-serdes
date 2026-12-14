@@ -6,7 +6,7 @@ module tb_bonded_wire_rx_demux;
  wire in_ready,data_valid,ctrl_valid,data_sop,data_eop,ctrl_sop,ctrl_eop,frame_error;
  wire [7:0] data_data,ctrl_data;
  integer ctrl_count=0;
- bonded_wire_rx_demux dut(
+ bonded_wire_rx_demux dut(.relaxed(1'b0),
   .clk(clk),.rst(rst),.data_enable(data_enable),
   .in_valid(in_valid),.in_ready(in_ready),.in_data(in_data),.in_sop(in_sop),.in_eop(in_eop),
   .data_valid(data_valid),.data_ready(1'b1),.data_data(data_data),.data_sop(data_sop),.data_eop(data_eop),

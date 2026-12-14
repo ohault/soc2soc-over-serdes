@@ -162,6 +162,17 @@ module bonded_two_lane_node #(
     end
     wire lane0_rx_local_reset=!lane0_rx_base_rst_n || lane0_session_drop_pulse;
     wire lane1_rx_local_reset=!lane1_rx_base_rst_n || lane1_session_drop_pulse;
+    // While the session is not active the framers latch no frame error, like
+    // the receivers behind them (see bonded_two_lane_rx).
+    (* async_reg = "true" *) reg [1:0] lane0_active_sync,lane1_active_sync;
+    always @(posedge lane0_rx_clk or negedge lane0_rx_base_rst_n)
+        if(!lane0_rx_base_rst_n) lane0_active_sync<=0;
+        else lane0_active_sync<={lane0_active_sync[0],session_active};
+    always @(posedge lane1_rx_clk or negedge lane1_rx_base_rst_n)
+        if(!lane1_rx_base_rst_n) lane1_active_sync<=0;
+        else lane1_active_sync<={lane1_active_sync[0],session_active};
+    wire lane0_rx_relaxed=!lane0_active_sync[1];
+    wire lane1_rx_relaxed=!lane1_active_sync[1];
     wire ctrl_tx_valid,ctrl_tx_ready,ctrl_rx_valid,ctrl_rx_ready,ctrl_rx_lane;
     wire [207:0] ctrl_tx_body,ctrl_rx_body;
     wire [5:0] ctrl_tx_length,ctrl_rx_length;
@@ -208,14 +219,14 @@ module bonded_two_lane_node #(
     wire [8:0] endpoint_debug_rx_error_sources;
 
     bonded_wire_rx_framer #(.MAX_FRAME_BODY(MAX_PACKET_BYTES+4)) lane0_framer (
-        .clk(lane0_rx_clk),.rst(lane0_rx_local_reset),
+        .clk(lane0_rx_clk),.rst(lane0_rx_local_reset),.relaxed(lane0_rx_relaxed),
         .in_valid(lane0_raw_valid),.in_ready(lane0_raw_ready),.in_data(lane0_raw_data),
         .out_valid(lane0_framed_valid),.out_ready(lane0_framed_ready),
         .out_data(lane0_framed_data),.out_sop(lane0_framed_sop),.out_eop(lane0_framed_eop),
         .frame_error(lane0_framer_error)
     );
     bonded_wire_rx_framer #(.MAX_FRAME_BODY(MAX_PACKET_BYTES+4)) lane1_framer (
-        .clk(lane1_rx_clk),.rst(lane1_rx_local_reset),
+        .clk(lane1_rx_clk),.rst(lane1_rx_local_reset),.relaxed(lane1_rx_relaxed),
         .in_valid(lane1_raw_valid),.in_ready(lane1_raw_ready),.in_data(lane1_raw_data),
         .out_valid(lane1_framed_valid),.out_ready(lane1_framed_ready),
         .out_data(lane1_framed_data),.out_sop(lane1_framed_sop),.out_eop(lane1_framed_eop),

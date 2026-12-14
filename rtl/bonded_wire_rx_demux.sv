@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Frame-type demultiplexer. Buffers the four-byte prefix, replays it to the
 // selected decoder, then streams the remainder with ready/valid backpressure.
+//
+// While relaxed is high (the local session is not active), a malformed frame
+// is dropped as usual but frame_error is not latched: a reset of this module
+// or of its source is then not aligned on a frame boundary (a new epoch
+// resets this module while the framer keeps delivering the current frame; a
+// peer that drops its session cuts the frame it was sending), and an error
+// latched then would end the next session as soon as it became active.
 module bonded_wire_rx_demux (
     input wire clk,
     input wire rst,
+    input wire relaxed,
     input wire data_enable,
     input wire in_valid,
     output wire in_ready,
@@ -58,10 +66,10 @@ module bonded_wire_rx_demux (
         end else begin
             if(state==ST_HEADER && in_valid && in_ready) begin
                 if(header_count==0 && !in_sop) begin
-                    frame_error<=1;
+                    if(!relaxed) frame_error<=1;
                     state<=in_eop ? ST_HEADER : ST_DROP;
                 end else if(header_count!=0 && in_sop) begin
-                    frame_error<=1;
+                    if(!relaxed) frame_error<=1;
                     header_mem[0]<=in_data;
                     header_count<=1;
                 end else begin
@@ -74,11 +82,11 @@ module bonded_wire_rx_demux (
                                     header_mem[2]==8'h01 && in_data==8'h02) begin
                             selected_control<=1;replay_index<=0;state<=ST_REPLAY;
                         end else begin
-                            frame_error<=1;state<=in_eop ? ST_HEADER : ST_DROP;
+                            if(!relaxed) frame_error<=1;state<=in_eop ? ST_HEADER : ST_DROP;
                         end
                         header_count<=0;
                     end else if(in_eop) begin
-                        frame_error<=1;state<=ST_HEADER;header_count<=0;
+                        if(!relaxed) frame_error<=1;state<=ST_HEADER;header_count<=0;
                     end else header_count<=header_count+1'b1;
                 end
             end
@@ -90,7 +98,7 @@ module bonded_wire_rx_demux (
             if(state==ST_BODY && in_valid && in_ready && in_sop) begin
                 // A new SOP while a frame is open means the previous frame
                 // was truncated. Resynchronize regardless of DATA/CONTROL type.
-                frame_error<=1'b1;
+                if(!relaxed) frame_error<=1'b1;
                 header_mem[0]<=in_data;header_count<=1;state<=ST_HEADER;
             end else if(state==ST_BODY && !selected_control && !data_enable) begin
                 // A session reset may abort DATA without a replacement SOP yet.

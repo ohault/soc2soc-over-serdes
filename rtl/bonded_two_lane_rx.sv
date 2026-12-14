@@ -174,7 +174,7 @@ module bonded_two_lane_rx #(
     wire rx1_frame_pulse;
 
     bonded_wire_rx_demux demux0 (
-        .clk(lane0_clk),.rst(lane0_control_reset),.data_enable(lane0_data_enable),
+        .clk(lane0_clk),.rst(lane0_control_reset),.relaxed(lane0_relaxed),.data_enable(lane0_data_enable),
         .in_valid(lane0_valid),.in_ready(lane0_ready),.in_data(lane0_data),
         .in_sop(lane0_sop),.in_eop(lane0_eop),
         .data_valid(data0_valid),.data_ready(data0_ready),.data_data(data0_data),
@@ -183,7 +183,7 @@ module bonded_two_lane_rx #(
         .ctrl_sop(ctrl0_stream_sop),.ctrl_eop(ctrl0_stream_eop),.frame_error(ctrl0_demux_error)
     );
     bonded_wire_rx_demux demux1 (
-        .clk(lane1_clk),.rst(lane1_control_reset),.data_enable(lane1_data_enable),
+        .clk(lane1_clk),.rst(lane1_control_reset),.relaxed(lane1_relaxed),.data_enable(lane1_data_enable),
         .in_valid(lane1_valid),.in_ready(lane1_ready),.in_data(lane1_data),
         .in_sop(lane1_sop),.in_eop(lane1_eop),
         .data_valid(data1_valid),.data_ready(data1_ready),.data_data(data1_data),
