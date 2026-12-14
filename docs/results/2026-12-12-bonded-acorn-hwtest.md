@@ -283,3 +283,22 @@ PHY RX FIFO 1 word, elastic FIFO 401 bytes, rings 8185 of 16384 words (after a 1
 The 4 KB run recorded one GTP TX init restart on A (`bond_gtp_restarts` 0x1) without a session drop,
 most likely during the loading of the images.
 
+#### 32-bit application RX port (stage 3, 2026-12-14)
+
+`APP_RX_WIDTH=32` exposes the merge's 32-bit words (`rx_word_*`, byte keep full except on the last beat)
+instead of serializing them to one byte per 100 MHz cycle; the credit returns at the last word. The Acorn
+target uses it with the packet-ring store, and the tester checks 32-bit beats. Images: WNS +0.40 to
++0.63 ns.
+
+| Run (back-to-back traffic, unpaced) | Per direction | Stage 2 | Errors |
+|-------------------------------------|---------------|---------|--------|
+| 64 bytes, 300 s | **120.7 MB/s** (1.89 M pkt/s, 566 M packets each way) | 100.1 | none |
+| 256 bytes, 300 s | **178.9 MB/s** (699 k pkt/s, 210 M packets each way) | 100 (sim) | none |
+| Mixed 4 B..4 KB, 300 s | 93.9 MB/s (123 k pkt/s, 37 M packets each way) | 93.9 | none |
+| One-sided resets (64-byte images) | **200/200 recovered** | 200/200 | none |
+
+Simulation: 121.0 / 179.2 MB/s at 64 / 256 bytes, 4 KB 102.4, mixed 91.9. Large and mixed packets are now
+limited by the sender: `bonded_packet_tx` sends one packet at a time into 256-byte lane FIFOs, so the
+two lanes do not overlap on large packets (stage 4 of the roadmap: per-lane packet FIFOs and a
+least-loaded lane choice).
+

@@ -28,7 +28,7 @@ is an integration option, not a dependency of the bonding core.
 | Gowin 8b/10b FIFO mapper | Implemented; 4/8-symbol mapping regressions added | Maps 40/44-bit and 80/88-bit Gowin interfaces, including disparity and decoder-error flags |
 | Per-lane PHY bridge | Integrated as generic RTL | Independent TX/recovered-RX clocks, word packer/decoder, byte unpacker, session-drop flushing and sticky PHY faults |
 | Two-lane parallel-PHY node wrapper | Integrated RTL; CI passing | End-to-end parallel-word PHY tests, session-flush recovery and malformed-symbol fault propagation; no sustained line-rate claim |
-| Board-specific transceiver adapters | Acorn: session, one-sided reset recovery and paced back-to-back traffic validated on hardware at 2.5 Gb/s | Vivado timing met; 300 s soaks at 100 MB/s per direction from 64-byte to 4 KB packets and 94 MB/s with mixed sizes without error, 100/100 one-sided resets recovered ([results](results/2026-12-12-bonded-acorn-hwtest.md)); beyond ~90 MB/s per direction needs a wider RX path; 5.0 Gb/s elaborates only |
+| Board-specific transceiver adapters | Acorn: session, one-sided reset recovery and paced back-to-back traffic validated on hardware at 2.5 Gb/s | Vivado timing met; 300 s soaks at 121 MB/s (64-byte packets), 179 MB/s (256-byte), 100 MB/s (4 KB, stage 2) and 94 MB/s (mixed) per direction without error, 100/100 one-sided resets recovered ([results](results/2026-12-12-bonded-acorn-hwtest.md)); beyond ~90 MB/s per direction needs a wider RX path; 5.0 Gb/s elaborates only |
 | PCIe / USB 3.x adapters | Future work | Must preserve each protocol's own ordering and flow-control rules |
 
 ## Current top-level RTL
@@ -132,8 +132,11 @@ it does not establish vendor timing closure or hardware operation.
    one-sided resets on hardware. Done the same day (stage 2): no pacing in
    front of the packet-ring receiver, 32 packets in flight, PROFILE_ID 2:
    100 MB/s per direction from 64 bytes to 4 KB, 94 MB/s mixed, 200/200
-   one-sided resets. The 8-bit application port is the limit; next (stage 3)
-   is a 32-bit RX application port.
+   one-sided resets. Done the same day (stage 3): 32-bit RX application
+   port: 121 MB/s at 64 bytes and 179 MB/s at 256 bytes per direction on
+   hardware. Next (stage 4): the sender sends one packet at a time into
+   256-byte lane FIFOs, which caps 4 KB packets near 100 MB/s and mixed sizes
+   near 94; per-lane packet FIFOs and a least-loaded lane choice.
 4. Widen the entire datapath for full-rate operation: TX/RX wire framing and
    CRC, CONTROL/DATA arbitration, per-lane CDC, packet reorder/reassembly and
    the logical application RX interface. Add sustained-rate regressions for
