@@ -54,6 +54,8 @@ packet_sequence is a session-scoped unsigned 32-bit counter, starting at zero. T
 
 The receiver rejects duplicate, stale, out-of-window, wrong-session, wrong-lane, malformed, or CRC-invalid frames. It buffers out-of-order complete packets and releases only the next expected sequence. If the missing sequence does not arrive before the configured gap timeout, it faults the session; it never skips the gap.
 
+Sender rule: on each lane, packet_sequence strictly increases from one DATA frame to the next within a session. A sender that assigns packet_sequence in admission order and sends each lane's packets in that order complies; the RTL sender (`rtl/bonded_packet_tx.sv`) does. A receiver may rely on this rule to keep one in-order queue per lane and merge the lanes on the expected sequence, so that cross-lane reordering is still buffered but no per-sequence slot is needed. A DATA frame whose packet_sequence is not greater than the previous one accepted on the same lane is a packet error: the packet-ring receive store (`RX_STORE_IMPL=1`) refuses it, raises `rx_packet_error` and stops delivery until the session is reset (and the session drops when `RX_FATAL_STORE_ERRORS=1`).
+
 frame_sequence is separate from packet_sequence. It counts every DATA and CONTROL frame transmitted on a particular lane and is used for diagnostics and detection of lane-local discontinuities. It must not be used to infer logical packet order. It must not wrap within a session; re-establish the session before wrap.
 
 ## 4. CONTROL body
@@ -94,6 +96,8 @@ The receiver advertises two independent cumulative limits:
 
 The sender reserves payload bytes and one packet at logical enqueue, before assigning packet_sequence. It may admit a packet only if both cumulative limits cover the new reservation. Credits are returned only after the application consumes the complete in-order packet. The receiver's next limits equal initial capacity plus cumulative released bytes/packets.
 
+The limits carried by HELLO and CREDIT are those of the session named in the frame header. An endpoint that changes session (initiates or adopts a new epoch) restarts its cumulative counters from its initial grant, and must not send, under the new session_id, limits counted in the previous session: the peer starts the new session from zero remote limits and would take them as a grant that the receiver does not have.
+
 Credit counters are unsigned 64-bit bytes and unsigned 32-bit packets. A session must be restarted before either counter would wrap. Limits are monotonic independently: when an update arrives, merge byte and packet limits separately using max(current, received). This makes delayed/reordered snapshots harmless. A lower value never revokes already granted capacity. The receiver faults the session if the peer exceeds either advertised limit.
 
 The CREDIT opcode is sent on a healthy lane. It is repeated periodically until superseded by a newer cumulative update, and immediately after a credit return changes either limit. Repetition is safe because updates are cumulative and idempotent. A sender that has exhausted credits must still be able to receive CREDIT frames; it must never gate RX/control processing on DATA TX availability.
@@ -129,7 +133,7 @@ PING/PONG is diagnostic/liveness supervision, not a delivery acknowledgement. Th
 
 - Invalid magic/version/type/header length/header CRC/frame CRC/body length/opcode/body length: reject frame and increment a diagnostic counter.
 - Wrong session_id or stale lane epoch: discard frame and count it as stale; do not inject its payload.
-- Credit overrun, duplicate lane mapping, incompatible peer/profile, or unrecoverable sequence gap: fault session and send RESET/ERROR if the control path remains usable.
+- Credit overrun, duplicate lane mapping, incompatible peer/profile, unrecoverable sequence gap, or packet_sequence not increasing on a lane: fault session and send RESET/ERROR if the control path remains usable.
 - Lane-down or lane-epoch change: immediately invalidate the aggregate session and flush lane and bonding queues.
 - v0 does not retransmit lost/corrupt frames. A detected sequence gap eventually faults the session.
 

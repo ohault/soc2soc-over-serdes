@@ -24,6 +24,7 @@ is an integration option, not a dependency of the bonding core.
 | Parallel 8b/10b word adapter and byte/word gearboxes | Integrated prototype; sustained throughput limited | The safe default is one payload byte per PHY word; multi-byte mode is experimental because the bonded wire TX/RX framing core remains byte-wide and cannot consume full-rate multi-byte RX traffic |
 | PHY FIFO read adapter | Implemented; delayed-valid regression added | Reservation-aware read-enable/data-valid FIFO to ready/valid bridge, including outstanding read tracking |
 | Experimental RAM-backed RX | Candidate regression passing; not integrated | 8/16/32-bit RAM tests, 27 reference-vs-RAM differential configurations and generic Yosys memory inference pass |
+| RX commit ring and in-order merge (`RX_STORE_IMPL=1`) | Simulation only; not yet on hardware | Per-lane dual-clock packet ring with commit after all frame checks, merge on packet_sequence, 8-bit port and pacing kept; all RTL regressions pass with it in simulation, mixed-size throughput 67 MB/s simulated (52 with the slot store). The Acorn default stays `RX_STORE_IMPL=0` until the hardware campaign ([design](parallel-rx-payload-memory-architecture.md#packet-ring-receive-store-rx_store_impl1)) |
 | Gowin 8b/10b FIFO mapper | Implemented; 4/8-symbol mapping regressions added | Maps 40/44-bit and 80/88-bit Gowin interfaces, including disparity and decoder-error flags |
 | Per-lane PHY bridge | Integrated as generic RTL | Independent TX/recovered-RX clocks, word packer/decoder, byte unpacker, session-drop flushing and sticky PHY faults |
 | Two-lane parallel-PHY node wrapper | Integrated RTL; CI passing | End-to-end parallel-word PHY tests, session-flush recovery and malformed-symbol fault propagation; no sustained line-rate claim |
@@ -125,6 +126,12 @@ it does not establish vendor timing closure or hardware operation.
    receiving application holds the sender at its reading rate (simulation).
    Mixed sizes (4 B to 4 KB): 57 MB/s per direction without error, with a
    16 KB per-lane RX elastic FIFO. Next: a cut-through lane DATA decoder.
+   In simulation (14 December 2026): the RX commit ring behind
+   `RX_STORE_IMPL=1`, with the per-lane rule that packet_sequence increases
+   (a violation is a packet error) and `RX_FATAL_STORE_ERRORS` to end the
+   session on store errors. Not yet on hardware: the Acorn default stays
+   `RX_STORE_IMPL=0` until soaks (store errors exported only, then fatal) and
+   one-sided resets pass on both boards.
 4. Widen the entire datapath for full-rate operation: TX/RX wire framing and
    CRC, CONTROL/DATA arbitration, per-lane CDC, packet reorder/reassembly and
    the logical application RX interface. Add sustained-rate regressions for

@@ -535,7 +535,10 @@ jobs:
           # One wire error at a time (payload bit, truncated frame, header
           # bit) into the lower-ID peer, then into the higher-ID peer, while
           # both send at the paced rate: each session must drop exactly once
-          # and traffic must resume with correct data.
+          # and traffic must resume with correct data. Then the higher peer
+          # adopts a new epoch from its established session and its receiver
+          # is slowed: the lower peer's remote limits must never exceed the
+          # higher peer's receive grant.
           run_recovery() {
             tag=$1; shift
             iverilog -g2012 -Wall -s tb_bonded_lane_error_recovery "$@" -o /tmp/tb_lane_error_recovery_$tag $F
@@ -545,6 +548,62 @@ jobs:
           }
           run_recovery slot
           run_recovery ring -Ptb_bonded_lane_error_recovery.RXIMPL=1
+
+      - name: Compile and run corrupted DATA frame regression (no corrupted byte delivered)
+        run: |
+          F="rtl/bonded_async_fifo.sv rtl/bonded_byte_to_phy_word.sv \
+            rtl/bonded_control_frame_rx.sv rtl/bonded_control_frame_tx.sv rtl/bonded_control_manager.sv \
+            rtl/bonded_control_queue.sv rtl/bonded_credit_manager.sv rtl/bonded_lane_frame_arbiter.sv \
+            rtl/bonded_lane_phy_word_bridge.sv rtl/bonded_lane_tx_mux.sv rtl/bonded_packet_rx.sv \
+            rtl/bonded_packet_tx.sv rtl/bonded_phy_8b10b_word_adapter.sv rtl/bonded_phy_word_to_byte.sv \
+            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_two_lane_cdc.sv \
+            rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv rtl/bonded_two_lane_phy_word_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
+            rtl/bonded_two_lane_rx.sv rtl/bonded_two_lane_tx.sv rtl/bonded_wire_rx_demux.sv \
+            rtl/bonded_wire_rx_framer.sv rtl/bonded_wire_rx_lane.sv rtl/bonded_wire_tx_lane.sv \
+            rtl/tb_bonded_rx_crc_abort.sv"
+          # One payload bit flipped on a wire, in the first, middle or last
+          # word of a 64-byte or 4-KB packet, on either lane, into either
+          # peer: no byte of that packet may reach rx_data, the session must
+          # drop once and recover, and every delivered packet must be
+          # complete and in order. The lane decoder's frame error ends the
+          # session whatever RX_FATAL_STORE_ERRORS is, so both values are run
+          # (all 12 cases with 1, a subset with 0). The slot store gets a
+          # subset too. HIDE=1 removes the lane fault path, so that only the
+          # packet-ring store's gap timer can report the missing packet.
+          # The four runs are independent and run in parallel.
+          run_crc() {
+            tag=$1; shift
+            iverilog -g2012 -Wall -s tb_bonded_rx_crc_abort "$@" -o /tmp/tb_rx_crc_abort_$tag $F
+            vvp -n /tmp/tb_rx_crc_abort_$tag > /tmp/tb_rx_crc_abort_$tag.log 2>&1
+          }
+          run_crc ring_fatal -Ptb_bonded_rx_crc_abort.RXIMPL=1 -Ptb_bonded_rx_crc_abort.FATAL=1 & p1=$!
+          run_crc ring_export -Ptb_bonded_rx_crc_abort.RXIMPL=1 -Ptb_bonded_rx_crc_abort.FATAL=0 \
+            -Ptb_bonded_rx_crc_abort.POSITIONS=2 & p2=$!
+          run_crc slot -Ptb_bonded_rx_crc_abort.RXIMPL=0 -Ptb_bonded_rx_crc_abort.FATAL=0 \
+            -Ptb_bonded_rx_crc_abort.POSITIONS=5 & p3=$!
+          run_crc ring_gap_timer -Ptb_bonded_rx_crc_abort.RXIMPL=1 -Ptb_bonded_rx_crc_abort.FATAL=0 \
+            -Ptb_bonded_rx_crc_abort.HIDE=1 -Ptb_bonded_rx_crc_abort.GAP_CYCLES=20000 \
+            -Ptb_bonded_rx_crc_abort.LANES=1 -Ptb_bonded_rx_crc_abort.SIZES=1 \
+            -Ptb_bonded_rx_crc_abort.POSITIONS=2 -Ptb_bonded_rx_crc_abort.TARGET=0 & p4=$!
+          status=0
+          for p in $p1 $p2 $p3 $p4; do wait $p || status=1; done
+          for tag in ring_fatal ring_export slot ring_gap_timer; do
+            echo "=== $tag"; cat /tmp/tb_rx_crc_abort_$tag.log
+            grep -q '^PASS' /tmp/tb_rx_crc_abort_$tag.log || status=1
+            if grep -q '^ERROR' /tmp/tb_rx_crc_abort_$tag.log; then status=1; fi
+          done
+          exit $status
+
+      - name: Compile and run epoch-adoption credit regression
+        run: |
+          # A frame queued as the higher peer adopts a new epoch must not
+          # carry the previous session's receive limits or heartbeat.
+          iverilog -g2012 -Wall -s tb_bonded_control_manager_epoch_credit -o /tmp/tb_control_manager_epoch_credit \
+            rtl/bonded_control_manager.sv rtl/tb_bonded_control_manager_epoch_credit.sv
+          vvp -n /tmp/tb_control_manager_epoch_credit | tee /tmp/tb_control_manager_epoch_credit.log
+          grep -q '^PASS' /tmp/tb_control_manager_epoch_credit.log
 
       - name: Compile and run single-lane HELLO re-adoption regression
         run: |

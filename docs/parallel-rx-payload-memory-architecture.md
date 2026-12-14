@@ -195,3 +195,56 @@ byte-array receiver and checks that the RAM-backed candidate retains a
 This is a generic RTL memory-inference check, not a vendor-specific BRAM
 mapping or a timing/resource report. Actual FPGA-family synthesis and
 primitive mapping remain a later validation step.
+
+
+## Packet-ring receive store (`RX_STORE_IMPL=1`)
+
+The receive path now has a second, selectable store in
+`rtl/bonded_two_lane_rx.sv`. `RX_STORE_IMPL=0` (the default, and the Acorn
+default) keeps the byte-buffered lane decoder `bonded_wire_rx_lane`, the
+per-byte lane CDC and the slot reorder store unchanged. `RX_STORE_IMPL=1`
+replaces them with:
+
+- `bonded_wire_rx_lane_store`: the same header, CRC, session, lane and
+  frame-sequence checks as `bonded_wire_rx_lane`, in the same order, without
+  a payload buffer. Payload bytes go to `bonded_rx_payload_packer`, which
+  writes 32-bit words.
+- `bonded_packet_ring`: a dual-clock ring per lane (32 x `RX_STORE_WORDS`,
+  8192 words for the Acorn sizes), written in the lane RX clock at a
+  speculative pointer and read in the bonding clock. A packet's words become
+  readable only when the decoder commits them with a descriptor
+  `{packet_sequence, length}`, after every check of the frame has passed. A
+  rejected frame is aborted: the speculative pointer returns to the last
+  commit. The read pointer crosses back as a Gray code that moves by at most
+  one step per bonding cycle.
+- `bonded_packet_rx_merge`: drains the descriptors of both lanes into
+  bonding-clock queues (one per cycle, which is where a packet is counted as
+  accepted by the credit manager) and delivers packets in packet_sequence
+  order, reading each from its lane's ring. It relies on the v0 sender rule
+  that packet_sequence increases on each lane, and reports a lane-order
+  violation, a stale, duplicate or out-of-window sequence, a gap with both
+  lanes waiting, or a gap held longer than `RX_GAP_TIMEOUT_CYCLES`, as a
+  sticky `rx_packet_error`.
+- `bonded_word_to_byte_out`: keeps the 8-bit application port and today's
+  credit-return timing.
+
+This is the integrity-before-delivery rule of the decision above, met with a
+commit pointer rather than store-and-forward: unvalidated payload is written
+into the ring as it arrives, but no address of it is reachable until the
+frame has passed all checks, and packet_sequence never selects where bytes
+are stored. The ring is bounded by the receive credits (8 packets of at most
+1024 words); a peer that exceeds them has its write suppressed, the frame
+aborted and a lane frame error raised. With `RX_FATAL_STORE_ERRORS=1`,
+`rx_packet_error` and `rx_credit_error` also end the session.
+
+Evidence so far is simulation only: unit benches of the ring, the decoder
+(differential against `bonded_wire_rx_lane`) and the merge; every RX,
+endpoint, node and recovery regression rerun with `RX_STORE_IMPL=1`; the
+pacing runs (the 8-bit port and 90 % pacing are kept, so throughput equals
+today's except for mixed sizes, where it improves because the lane no longer
+stalls behind a large frame); a corrupted-frame regression
+(`rtl/tb_bonded_rx_crc_abort.sv`); and an out-of-context Vivado place and
+route of `bonded_two_lane_rx` (timing met, each ring in 8 RAMB36). It has not
+run on hardware, and the Acorn build keeps `RX_STORE_IMPL=0` until a hardware
+campaign (soaks with store errors exported only, then fatal, and one-sided
+resets) has passed.

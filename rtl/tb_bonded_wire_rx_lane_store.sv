@@ -995,6 +995,40 @@ module tb_bonded_wire_rx_lane_store;
             case_begin(relaxed);
             frame_defaults(7); f_session = SESSION_B; build_frame;
             add_frame(fb_len, 1); frames_stale = frames_stale + 1; case_end;
+            // Wrong session and wrong frame sequence together: the session is
+            // checked first, so the frame is stale and dropped silently.
+            case_begin(relaxed);
+            frame_defaults(7); f_session = SESSION_B; f_seq = m_seq + 1; build_frame;
+            add_frame(fb_len, 1); frames_stale = frames_stale + 1; case_end;
+            case_begin(relaxed);
+            frame_defaults(7); f_session = SESSION_C; f_seq = m_seq - 1; build_frame;
+            add_frame(fb_len, 1); frames_stale = frames_stale + 1; case_end;
+            // No session, and a frame that itself carries session 0: the
+            // frame start is still refused, whatever relaxed is.
+            case_begin(relaxed);
+            c_sess = 2;
+            frame_defaults(5); f_session = 64'd0; build_frame; add_frame(fb_len, 1);
+            if (!relaxed) m_error = 1;
+            idle(2);
+            c_sess = 0;
+            case_end;
+            // The expected lane is read in the check cycle, not at in_sop:
+            // changed to another lane after the last byte (rejected when
+            // DYNAMIC), and wrong at in_sop but right in the check cycle.
+            case_begin(relaxed);
+            idle(2);
+            frame_defaults(5); build_frame; add_frame(fb_len, 1);
+            if (DYNAMIC != 0) pend_check_err = 1;
+            else begin m_pulses = m_pulses + 1; m_seq = m_seq + 1; end
+            c_lane = 1; idle(2); c_lane = 0;
+            case_end;
+            case_begin(relaxed);
+            idle(2);
+            c_lane = 1;
+            frame_defaults(5); build_frame; add_frame(fb_len, 1);
+            m_pulses = m_pulses + 1; m_seq = m_seq + 1;
+            c_lane = 0; idle(2);
+            case_end;
             // Wrong frame sequence, one ahead and one behind.
             case_begin(relaxed);
             frame_defaults(7); f_seq = m_seq + 1; build_frame;
@@ -1163,15 +1197,63 @@ module tb_bonded_wire_rx_lane_store;
         end
     endtask
 
+    // relaxed is read live for every verdict, not only the CRC one: the frame
+    // is sent under one value and decided under the other, both ways.
+    task test_relaxed_live_more;
+        integer v;
+        begin
+            for (v = 0; v < 2; v = v + 1) begin
+                // Wrong frame sequence: frame under !v, check cycle under v.
+                begin_phase(1, 7);
+                c_relaxed = (v == 0); good(5);
+                frame_defaults(9); f_seq = m_seq + 2; build_frame; bad_checked(fb_len);
+                c_relaxed = (v != 0); idle(2);
+                c_relaxed = 1; good(5); idle(3);
+                run_and_check;
+                if (g_frame_error !== (v == 0)) $fatal(1, "wrong-sequence verdict did not read relaxed live (v=%0d)", v);
+                // Cut frame: started under !v, restarting in_sop under v.
+                begin_phase(1, 7);
+                c_relaxed = (v == 0); good(5);
+                frame_defaults(13); build_frame; bad_cut(33);
+                c_relaxed = (v != 0); good(5);
+                c_relaxed = 1; idle(3);
+                run_and_check;
+                if (g_frame_error !== (v == 0)) $fatal(1, "restart verdict did not read relaxed live (v=%0d)", v);
+                // Over-length: frame under !v, the byte that leaves the frame and
+                // the bytes outside a frame under v.
+                begin_phase(1, 7);
+                c_relaxed = (v == 0); good(5);
+                frame_defaults(MAX_PAYLOAD); build_frame;
+                for (j = 0; j < 3; j = j + 1) fb[fb_len + j] = rnd(256);
+                add_frame(fb_len, 0);
+                c_relaxed = (v != 0);
+                for (j = 0; j < 3; j = j + 1) add_item(fb[fb_len + j], 1'b0, 1'b0, 1'b1, 0);
+                if (v == 0) m_error = 1;
+                frames_bad = frames_bad + 1;
+                c_relaxed = 1; good(5); idle(3);
+                run_and_check;
+                if (g_frame_error !== (v == 0)) $fatal(1, "over-length verdict did not read relaxed live (v=%0d)", v);
+            end
+            $display("relaxed read live for the sequence, restart and over-length verdicts: ok");
+        end
+    endtask
+
     // ---------------------------------------------------------------
     // Cases without a reference: the ring refuses the commit.
     //   kind 0  ring exactly full, the next frame needs one more word
     //   kind 1  ring fills in the middle of a large frame
     //   kind 2  descriptor FIFO full
+    //   kind 3  ring exactly full, then a frame of another session: it is
+    //           stale, so it is dropped silently (session checked before the
+    //           commit), and the reference sees it too
+    // flip: in kind 1, the refused frame is sent under !relaxed and decided
+    // under relaxed (relaxed is read in the check cycle).
     // ---------------------------------------------------------------
     integer nfit, stored;
-    task test_refused(input integer which, input relaxed);
+    reg refuse_err;
+    task test_refused(input integer which, input relaxed, input flip);
         begin
+            refuse_err = (which == 3) ? 1'b0 : !relaxed;
             nfit = RING_WORDS / WORDS_PER_MAX;
             if (RING_WORDS % WORDS_PER_MAX != 0 || nfit < 2 || nfit >= DESC_DEPTH ||
                 RING_WORDS < DESC_DEPTH + 2)
@@ -1186,7 +1268,14 @@ module tb_bonded_wire_rx_lane_store;
             end else if (which == 1) begin
                 for (i = 0; i < nfit - 1; i = i + 1) good(MAX_PAYLOAD);
                 good(5);
+                if (flip) c_relaxed = !relaxed;
                 c_skip = 1; good(MAX_PAYLOAD); c_skip = 0;
+                c_relaxed = relaxed;
+            end else if (which == 3) begin
+                // Shown to the reference too: it drops a stale frame silently.
+                for (i = 0; i < nfit; i = i + 1) good(MAX_PAYLOAD);
+                frame_defaults(9); f_session = SESSION_B; build_frame;
+                add_frame(fb_len, 1); frames_stale = frames_stale + 1;
             end else begin
                 for (i = 0; i < DESC_DEPTH; i = i + 1) good(3);
                 c_skip = 1; good(3); c_skip = 0;
@@ -1197,8 +1286,8 @@ module tb_bonded_wire_rx_lane_store;
             if (n_pulses != stored || g_pulses != stored)
                 $fatal(1, "refusal case %0d: %0d frames accepted, reference %0d, expected %0d",
                        which, n_pulses, g_pulses, stored);
-            if (n_frame_error !== !relaxed)
-                $fatal(1, "refusal case %0d: frame_error=%b with relaxed=%b", which, n_frame_error, relaxed);
+            if (n_frame_error !== refuse_err)
+                $fatal(1, "refusal case %0d: frame_error=%b with relaxed=%b flip=%b", which, n_frame_error, relaxed, flip);
             if (g_frame_error !== 1'b0)
                 $fatal(1, "refusal case %0d: the reference reports an error", which);
             if (n_efs !== stored || n_ovr !== stored)
@@ -1223,7 +1312,7 @@ module tb_bonded_wire_rx_lane_store;
             c_relaxed = relaxed;
             good(MAX_PAYLOAD); good(5);
             idle(3);
-            run_phase; wait_quiet; check_sync(!relaxed); check_descriptors;
+            run_phase; wait_quiet; check_sync(refuse_err); check_descriptors;
             trace_on = 1'b1;
         end
     endtask
@@ -1256,7 +1345,12 @@ module tb_bonded_wire_rx_lane_store;
                 frame_defaults(len); f_hcrc_xor = 16'h0001 << rnd(16); build_frame;
                 bad_checked(fb_len);
             end else if (kind < 79) begin
-                frame_defaults(len); f_session = rnd(2) ? SESSION_B : SESSION_C; build_frame;
+                frame_defaults(len); f_session = rnd(2) ? SESSION_B : SESSION_C;
+                // A stale frame is silent whatever its frame sequence.
+                r = rnd(3);
+                if (r == 1) f_seq = m_seq + 1 + rnd(3);
+                else if (r == 2) f_seq = m_seq - 1 - rnd(3);
+                build_frame;
                 add_frame(fb_len, 1); frames_stale = frames_stale + 1;
             end else if (kind < 83) begin
                 frame_defaults(len); f_seq = m_seq + 1 + rnd(3); build_frame;
@@ -1313,9 +1407,15 @@ module tb_bonded_wire_rx_lane_store;
         test_reset_mid_frame(36);
         test_reset_mid_frame(43);
         for (i = 0; i < 3; i = i + 1) begin
-            test_refused(i, 1'b0);
-            test_refused(i, 1'b1);
+            test_refused(i, 1'b0, 1'b0);
+            test_refused(i, 1'b1, 1'b0);
         end
+        test_refused(1, 1'b0, 1'b1);
+        test_refused(1, 1'b1, 1'b1);
+        test_refused(3, 1'b0, 1'b0);
+        test_refused(3, 1'b1, 1'b0);
+        test_relaxed_live_more;
+        $display("refusal with relaxed changed during the frame, stale frame on a full ring: ok");
 
         batch = 0;
         while (batch * 40 < FRAMES) begin
