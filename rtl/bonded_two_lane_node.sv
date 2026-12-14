@@ -32,6 +32,8 @@ module bonded_two_lane_node #(
     // RX payload store (see bonded_two_lane_rx); 0 is the slot store, 1 the
     // per-lane packet rings, which the other RX_* parameters size.
     parameter integer RX_STORE_IMPL=0,
+    // Application RX port width: 8 (rx_*) or 32 (rx_word_*), see bonded_two_lane_rx.
+    parameter integer APP_RX_WIDTH=8,
     parameter integer RX_STORE_WORDS=REORDER_WINDOW*((MAX_PACKET_BYTES+3)/4),
     parameter integer RX_CREDIT_PACKETS=REORDER_WINDOW,
     parameter integer RX_CREDIT_BYTES=REORDER_WINDOW*MAX_PACKET_BYTES,
@@ -74,6 +76,11 @@ module bonded_two_lane_node #(
     output wire rx_valid,input wire rx_ready,
     output wire [7:0] rx_data,output wire rx_sop,output wire rx_eop,
     output wire [31:0] rx_packet_sequence,
+    // 32-bit application RX port (APP_RX_WIDTH = 32, see bonded_two_lane_rx).
+    output wire rx_word_valid, input wire rx_word_ready,
+    output wire [31:0] rx_word_data, output wire [3:0] rx_word_keep,
+    output wire rx_word_sop, output wire rx_word_eop,
+    output wire [31:0] rx_word_packet_sequence,
 
     output wire session_active,
     output wire control_fault,
@@ -263,7 +270,7 @@ module bonded_two_lane_node #(
         .TX_RATE_NUM(TX_RATE_NUM),.TX_RATE_DEN(TX_RATE_DEN),
         .TX_RATE_BURST_BYTES(TX_RATE_BURST_BYTES),
         .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES),
-        .RX_STORE_IMPL(RX_STORE_IMPL),.RX_STORE_WORDS(RX_STORE_WORDS),
+        .RX_STORE_IMPL(RX_STORE_IMPL),.APP_RX_WIDTH(APP_RX_WIDTH),.RX_STORE_WORDS(RX_STORE_WORDS),
         .RX_CREDIT_PACKETS(RX_CREDIT_PACKETS),.RX_CREDIT_BYTES(RX_CREDIT_BYTES),
         .RX_DESC_QUEUE_DEPTH(RX_DESC_QUEUE_DEPTH),
         .RX_GAP_TIMEOUT_CYCLES(RX_GAP_TIMEOUT_CYCLES)
@@ -285,6 +292,9 @@ module bonded_two_lane_node #(
         .tx_sop(tx_sop),.tx_eop(tx_eop),
         .rx_valid(rx_valid),.rx_ready(rx_ready),.rx_data(rx_data),
         .rx_sop(rx_sop),.rx_eop(rx_eop),.rx_packet_sequence(rx_packet_sequence),
+        .rx_word_valid(rx_word_valid),.rx_word_ready(rx_word_ready),.rx_word_data(rx_word_data),
+        .rx_word_keep(rx_word_keep),.rx_word_sop(rx_word_sop),.rx_word_eop(rx_word_eop),
+        .rx_word_packet_sequence(rx_word_packet_sequence),
         .lane0_tx_clk(lane0_tx_clk),.lane0_tx_rst_n(lane0_tx_rst_n),
         .lane0_tx_valid(lane0_tx_valid),.lane0_tx_ready(lane0_tx_ready),
         .lane0_tx_data(lane0_tx_data),.lane0_tx_sop(lane0_tx_sop_internal),.lane0_tx_eop(lane0_tx_eop_internal),

@@ -24,6 +24,10 @@ module bonded_two_lane_rx #(
     parameter integer LANE1_ID = 1,
     parameter integer DYNAMIC_LANE_MAP = 0,
     parameter integer RX_STORE_IMPL = 0,
+    // Application RX port: 8 delivers bytes on out_*, 32 delivers 32-bit
+    // words with a byte keep on out_word_* (RX_STORE_IMPL = 1 only). The
+    // unused port never asserts valid.
+    parameter integer APP_RX_WIDTH = 8,
     // The parameters below are used with RX_STORE_IMPL = 1 only.
     // 32-bit words per lane ring, a power of two. A ring must hold all that
     // the grants let the peer have in flight, as the peer chooses the lane.
@@ -66,6 +70,12 @@ module bonded_two_lane_rx #(
     output wire out_valid, input wire out_ready,
     output wire [7:0] out_data, output wire out_sop, output wire out_eop,
     output wire [31:0] out_packet_sequence,
+    // 32-bit port (APP_RX_WIDTH = 32): byte i of the packet is in bits
+    // 8 x (i mod 4); out_word_keep is full except on the EOP beat.
+    output wire out_word_valid, input wire out_word_ready,
+    output wire [31:0] out_word_data, output wire [3:0] out_word_keep,
+    output wire out_word_sop, output wire out_word_eop,
+    output wire [31:0] out_word_packet_sequence,
 
     output wire lane0_frame_error, output wire lane1_frame_error,
     output wire packet_error,
@@ -76,6 +86,12 @@ module bonded_two_lane_rx #(
     output wire [8:0] debug_rx_error_sources
 );
     localparam integer CDC_WIDTH = 42;
+    initial begin
+        if(APP_RX_WIDTH!=8 && APP_RX_WIDTH!=32)
+            $error("APP_RX_WIDTH must be 8 or 32");
+        if(APP_RX_WIDTH==32 && RX_STORE_IMPL!=1)
+            $error("APP_RX_WIDTH = 32 needs RX_STORE_IMPL = 1");
+    end
     // Grants. The slot store of RX_STORE_IMPL = 0 has one slot per packet of
     // the window, so its grants cannot be chosen separately.
     localparam integer CREDIT_PACKETS = (RX_STORE_IMPL != 0) ? RX_CREDIT_PACKETS : REORDER_WINDOW;
@@ -422,6 +438,12 @@ module bonded_two_lane_rx #(
 
     generate
     if (RX_STORE_IMPL == 0) begin : legacy_store
+        assign out_word_valid = 1'b0;
+        assign out_word_data = 32'd0;
+        assign out_word_keep = 4'd0;
+        assign out_word_sop = 1'b0;
+        assign out_word_eop = 1'b0;
+        assign out_word_packet_sequence = 32'd0;
         wire rx0_valid, rx0_ready, rx0_sop, rx0_eop;
         wire [7:0] rx0_data;
         wire [31:0] rx0_packet_seq, rx0_frame_seq;
@@ -602,19 +624,43 @@ module bonded_two_lane_rx #(
             .packet_accept_valid(packet_accept_valid), .packet_accept_bytes(packet_accept_bytes),
             .packet_error_cause(packet_error_cause)
         );
-        bonded_word_to_byte_out byte_out (
-            .clk(bond_clk), .rst(!bond_rst_n),
-            .in_valid(word_valid), .in_ready(word_ready), .in_data(word_data),
-            .in_keep(word_keep), .in_sop(word_sop), .in_eop(word_eop),
-            .in_packet_sequence(word_packet_sequence), .in_packet_bytes(word_packet_bytes),
-            .out_valid(out_valid), .out_ready(out_ready), .out_data(out_data),
-            .out_sop(out_sop), .out_eop(out_eop),
-            .out_packet_sequence(out_packet_sequence), .out_packet_bytes(out_packet_bytes)
-        );
-        // The grant returns when the application takes the last byte, as
-        // with the slot store.
-        assign packet_consume_valid = out_valid && out_ready && out_eop;
-        assign packet_consume_bytes = {3'b000, out_packet_bytes};
+        if (APP_RX_WIDTH == 32) begin : word_port
+            assign out_word_valid = word_valid;
+            assign word_ready = out_word_ready;
+            assign out_word_data = word_data;
+            assign out_word_keep = word_keep;
+            assign out_word_sop = word_sop;
+            assign out_word_eop = word_eop;
+            assign out_word_packet_sequence = word_packet_sequence;
+            assign out_valid = 1'b0;
+            assign out_data = 8'd0;
+            assign out_sop = 1'b0;
+            assign out_eop = 1'b0;
+            assign out_packet_sequence = 32'd0;
+            // The grant returns when the application takes the last word.
+            assign packet_consume_valid = word_valid && word_ready && word_eop;
+            assign packet_consume_bytes = {3'b000, word_packet_bytes};
+        end else begin : byte_port
+            assign out_word_valid = 1'b0;
+            assign out_word_data = 32'd0;
+            assign out_word_keep = 4'd0;
+            assign out_word_sop = 1'b0;
+            assign out_word_eop = 1'b0;
+            assign out_word_packet_sequence = 32'd0;
+            bonded_word_to_byte_out byte_out (
+                .clk(bond_clk), .rst(!bond_rst_n),
+                .in_valid(word_valid), .in_ready(word_ready), .in_data(word_data),
+                .in_keep(word_keep), .in_sop(word_sop), .in_eop(word_eop),
+                .in_packet_sequence(word_packet_sequence), .in_packet_bytes(word_packet_bytes),
+                .out_valid(out_valid), .out_ready(out_ready), .out_data(out_data),
+                .out_sop(out_sop), .out_eop(out_eop),
+                .out_packet_sequence(out_packet_sequence), .out_packet_bytes(out_packet_bytes)
+            );
+            // The grant returns when the application takes the last byte,
+            // as with the slot store.
+            assign packet_consume_valid = out_valid && out_ready && out_eop;
+            assign packet_consume_bytes = {3'b000, out_packet_bytes};
+        end
     end
     endgenerate
 endmodule

@@ -111,6 +111,8 @@ class BondedAcornSoC(SoC2SoC):
             reorder_window=8,
             credit_update=(16, 8192, 2000) if unpaced else (4, 4096, 2000),
             rx_ring=(32, 16384, 64) if unpaced else None,
+            # The packet-ring store delivers 32-bit words; the slot store bytes.
+            app_rx_width=32 if rx_store_impl == 1 else 8,
             # With 8 packets in flight alternating over 2 lanes, at most 3 can
             # follow a frame on its lane while it is output: ~12.4 KB plus
             # CONTROL frames.
@@ -127,6 +129,7 @@ class BondedAcornSoC(SoC2SoC):
             remote_peer_id=expected_peer_id,
             gap_cycles=tester_gap,
             packet_bytes=tester_packet_bytes,
+            rx_width=32 if rx_store_impl == 1 else 8,
         )
         self.comb += self.tester.tx.connect(self.bonded.sink)
         self.comb += self.bonded.source.connect(self.tester.rx)

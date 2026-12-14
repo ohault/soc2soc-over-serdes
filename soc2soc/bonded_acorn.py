@@ -204,6 +204,7 @@ class AcornBondedSerdes(LiteXModule):
         rx_store_impl=0,
         rx_fatal_store_errors=False,
         rx_ring=None,
+        app_rx_width=8,
     ):
         # tx_rate: (num, den) DATA pacing in payload bytes per sys cycle, or
         # None. The peer stores received payload at most one byte per cycle
@@ -226,11 +227,16 @@ class AcornBondedSerdes(LiteXModule):
         # per lane ring and descriptor queue depth. The byte grant is
         # 4 x words - 4 x packets, so that every packet in flight fits in one
         # lane's ring whatever its size and lane.
+        # app_rx_width: 8 or 32 (packet-ring store only), the width of
+        # self.source: 32-bit beats carry a 4-bit byte keep, full except on
+        # the last beat of a packet.
         # rx_fatal_store_errors: rx_packet_error and rx_credit_error end the
         # session (see rtl/bonded_two_lane_node.sv) instead of only being
         # reported.
         if rx_store_impl not in (0, 1):
             raise ValueError("rx_store_impl must be 0 or 1")
+        if app_rx_width not in (8, 32) or (app_rx_width == 32 and rx_store_impl != 1):
+            raise ValueError("app_rx_width must be 8, or 32 with rx_store_impl=1")
         if rx_ring is not None:
             packets, words, depth = rx_ring
             if rx_store_impl != 1:
@@ -240,9 +246,14 @@ class AcornBondedSerdes(LiteXModule):
         self.sink = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
-        self.source = stream.Endpoint([
-            ("data", 8), ("sop", 1), ("eop", 1), ("packet_sequence", 32),
-        ])
+        if app_rx_width == 8:
+            self.source = stream.Endpoint([
+                ("data", 8), ("sop", 1), ("eop", 1), ("packet_sequence", 32),
+            ])
+        else:
+            self.source = stream.Endpoint([
+                ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1), ("packet_sequence", 32),
+            ])
 
         self.session_active = Signal()
         self.control_fault = Signal()
@@ -385,6 +396,12 @@ class AcornBondedSerdes(LiteXModule):
         rx_sop = Signal()
         rx_eop = Signal()
         rx_sequence = Signal(32)
+        rxw_valid = Signal()
+        rxw_data = Signal(32)
+        rxw_keep = Signal(4)
+        rxw_sop = Signal()
+        rxw_eop = Signal()
+        rxw_sequence = Signal(32)
 
         node_params = dict(
             p_DATA_WIDTH=32,
@@ -401,6 +418,7 @@ class AcornBondedSerdes(LiteXModule):
             p_CREDIT_UPDATE_DELAY_CYCLES=credit_update[2] if credit_update else 0,
             p_RX_PHY_STALLABLE=0,
             p_RX_STORE_IMPL=rx_store_impl,
+            p_APP_RX_WIDTH=app_rx_width,
             **({} if rx_ring is None else dict(
                 p_RX_CREDIT_PACKETS=rx_ring[0],
                 p_RX_STORE_WORDS=rx_ring[1],
@@ -456,6 +474,13 @@ class AcornBondedSerdes(LiteXModule):
             o_rx_sop=rx_sop,
             o_rx_eop=rx_eop,
             o_rx_packet_sequence=rx_sequence,
+            o_rx_word_valid=rxw_valid,
+            i_rx_word_ready=self.source.ready,
+            o_rx_word_data=rxw_data,
+            o_rx_word_keep=rxw_keep,
+            o_rx_word_sop=rxw_sop,
+            o_rx_word_eop=rxw_eop,
+            o_rx_word_packet_sequence=rxw_sequence,
             o_session_active=self.session_active,
             o_control_fault=self.control_fault,
             o_rx_credit_error=self.rx_credit_error,
@@ -475,11 +500,12 @@ class AcornBondedSerdes(LiteXModule):
 
         self.comb += [
             self.sink.ready.eq(tx_ready),
-            self.source.valid.eq(rx_valid),
-            self.source.data.eq(rx_data),
-            self.source.sop.eq(rx_sop),
-            self.source.eop.eq(rx_eop),
-            self.source.packet_sequence.eq(rx_sequence),
+            self.source.valid.eq(rx_valid if app_rx_width == 8 else rxw_valid),
+            self.source.data.eq(rx_data if app_rx_width == 8 else rxw_data),
+            self.source.sop.eq(rx_sop if app_rx_width == 8 else rxw_sop),
+            self.source.eop.eq(rx_eop if app_rx_width == 8 else rxw_eop),
+            self.source.packet_sequence.eq(rx_sequence if app_rx_width == 8 else rxw_sequence),
+            *([self.source.keep.eq(rxw_keep)] if app_rx_width == 32 else []),
             gtp_channels[0].sink.data.eq(tx_phy_data[0]),
             gtp_channels[0].sink.ctrl.eq(tx_phy_ctrl[0]),
             gtp_channels[0].sink.valid.eq(tx_phy_valid[0]),

@@ -20,6 +20,7 @@ module bonded_two_lane_endpoint #(
     // RX payload store (see bonded_two_lane_rx); 0 is the slot store, 1 the
     // per-lane packet rings, which the other RX_* parameters size.
     parameter integer RX_STORE_IMPL = 0,
+    parameter integer APP_RX_WIDTH = 8,
     parameter integer RX_STORE_WORDS = REORDER_WINDOW * ((MAX_PACKET_BYTES + 3) / 4),
     parameter integer RX_CREDIT_PACKETS = REORDER_WINDOW,
     parameter integer RX_CREDIT_BYTES = REORDER_WINDOW * MAX_PACKET_BYTES,
@@ -59,6 +60,11 @@ module bonded_two_lane_endpoint #(
     output wire [7:0] rx_data,
     output wire rx_sop, output wire rx_eop,
     output wire [31:0] rx_packet_sequence,
+    // 32-bit application RX port (APP_RX_WIDTH = 32, see bonded_two_lane_rx).
+    output wire rx_word_valid, input wire rx_word_ready,
+    output wire [31:0] rx_word_data, output wire [3:0] rx_word_keep,
+    output wire rx_word_sop, output wire rx_word_eop,
+    output wire [31:0] rx_word_packet_sequence,
 
     // Physical lane 0 transmit byte stream.
     input wire lane0_tx_clk, input wire lane0_tx_rst_n,
@@ -107,9 +113,10 @@ module bonded_two_lane_endpoint #(
     // is flushed as one session, not left partially alive per lane.
     wire datapath_rst_n = bond_rst_n && session_active;
     wire tx_path_ready;
-    wire rx_path_valid;
+    wire rx_path_valid, rx_path_word_valid;
     assign tx_ready = session_active && tx_path_ready;
     assign rx_valid = session_active && rx_path_valid;
+    assign rx_word_valid = session_active && rx_path_word_valid;
 
     bonded_two_lane_tx #(
         .DATA_WIDTH(DATA_WIDTH), .KEEP_WIDTH(KEEP_WIDTH),
@@ -145,7 +152,7 @@ module bonded_two_lane_endpoint #(
         .MAX_PACKET_BYTES(MAX_PACKET_BYTES),
         .LANE0_ID(LANE0_ID), .LANE1_ID(LANE1_ID),
         .DYNAMIC_LANE_MAP(DYNAMIC_LANE_MAP),
-        .RX_STORE_IMPL(RX_STORE_IMPL), .RX_STORE_WORDS(RX_STORE_WORDS),
+        .RX_STORE_IMPL(RX_STORE_IMPL), .APP_RX_WIDTH(APP_RX_WIDTH), .RX_STORE_WORDS(RX_STORE_WORDS),
         .RX_CREDIT_PACKETS(RX_CREDIT_PACKETS), .RX_CREDIT_BYTES(RX_CREDIT_BYTES),
         .RX_DESC_QUEUE_DEPTH(RX_DESC_QUEUE_DEPTH),
         .RX_GAP_TIMEOUT_CYCLES(RX_GAP_TIMEOUT_CYCLES)
@@ -169,6 +176,10 @@ module bonded_two_lane_endpoint #(
         .out_valid(rx_path_valid), .out_ready(rx_ready && session_active), .out_data(rx_data),
         .out_sop(rx_sop), .out_eop(rx_eop),
         .out_packet_sequence(rx_packet_sequence),
+        .out_word_valid(rx_path_word_valid), .out_word_ready(rx_word_ready && session_active),
+        .out_word_data(rx_word_data), .out_word_keep(rx_word_keep),
+        .out_word_sop(rx_word_sop), .out_word_eop(rx_word_eop),
+        .out_word_packet_sequence(rx_word_packet_sequence),
         .lane0_frame_error(lane0_rx_frame_error),
         .lane1_frame_error(lane1_rx_frame_error),
         .packet_error(rx_packet_error),

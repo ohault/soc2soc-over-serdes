@@ -39,7 +39,11 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     parameter integer PROF_A=1, parameter integer PROF_B=1, parameter integer EXPECT_NO_SESSION=0,
     // The receiving application of both nodes stops for STOP_US once traffic
     // flows, then resumes, before the measurement.
-    parameter integer STOP_US=0);
+    parameter integer STOP_US=0,
+    // Application RX port width of both nodes (APP_RX_WIDTH): 8 or 32 (32
+    // needs the packet-ring store; the slow reader then takes one word every
+    // RX_EVERY cycles).
+    parameter integer RXW=8);
     defparam node_a.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     defparam node_b.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     reg bond_a=0,bond_b=0,a_tx0=0,a_tx1=0,b_tx0=0,b_tx1=0;
@@ -72,12 +76,13 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
 
     wire act_a,act_b,flt_a,flt_b,cr_a,cr_b,tpe_a,tpe_b,rpe_a,rpe_b;
     wire [1:0] ptx_a,ptx_b,prx_a,prx_b,tfe_a,tfe_b,rfe_a,rfe_b;
-    wire a_rxv,b_rxv,a_rxv_rdy,b_rxv_rdy; wire [7:0] a_rxd,b_rxd; wire a_rxs,a_rxe,b_rxs,b_rxe; wire [31:0] a_seq,b_seq;
+    wire a_rxv,b_rxv,a_rxv_rdy,b_rxv_rdy;
+    wire a_rxv_wv,b_rxv_wv,a_rxv_ws,b_rxv_ws,a_rxv_we,b_rxv_we; wire [31:0] a_rxv_wd,b_rxv_wd; wire [3:0] a_rxv_wk,b_rxv_wk; wire [7:0] a_rxd,b_rxd; wire a_rxs,a_rxe,b_rxs,b_rxe; wire [31:0] a_seq,b_seq;
     wire a_txr,b_txr; wire a0r,a1r,b0r,b1r;
 
 `define NODE(N,IMPL,PROF,PEER,EXP,BCLK,BRST,TXRST,TX0,TX1,RX0,RX1,Q0,Q1,UP0,UP1,R0,R1,ACT,FLT,CR,TPE,RPE,PTX,PRX,TFE,RFE,RXV,RXD,RXS,RXE,SEQ,TXR,T0V,T0D,T0C,T1V,T1D,T1C,RR0,RR1,GV,GD,GS,GE) \
     bonded_two_lane_phy_word_node #(.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2), \
-        .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(FIFO),.RX_PHY_STALLABLE(0),.RX_STORE_IMPL(IMPL), \
+        .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(FIFO),.RX_PHY_STALLABLE(0),.RX_STORE_IMPL(IMPL),.APP_RX_WIDTH(RXW), \
         .LOCAL_PEER_ID(PEER),.EXPECTED_PEER_ID(EXP),.SESSION_ID(64'd1),.PROFILE_ID(PROF), \
         .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.REORDER_WINDOW(WIN),.RX_ELASTIC_DEPTH(ELASTIC),.CREDIT_UPDATE_PACKETS(CUP),.CREDIT_UPDATE_BYTES(CUPB), \
         .RX_CREDIT_PACKETS(PKTS),.RX_STORE_WORDS(STORE),.RX_CREDIT_BYTES(CBYTES),.RX_DESC_QUEUE_DEPTH(QDEPTH), \
@@ -93,6 +98,8 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
         .lane1_phy_rx_data(R1[15:0]),.lane1_phy_rx_ctrl(R1[17:16]), \
         .tx_valid(GV),.tx_ready(TXR),.tx_data(GD),.tx_keep(4'hf),.tx_sop(GS),.tx_eop(GE), \
         .rx_valid(RXV),.rx_ready(RXV``_rdy),.rx_data(RXD),.rx_sop(RXS),.rx_eop(RXE),.rx_packet_sequence(SEQ), \
+        .rx_word_valid(RXV``_wv),.rx_word_ready(RXV``_rdy),.rx_word_data(RXV``_wd),.rx_word_keep(RXV``_wk), \
+        .rx_word_sop(RXV``_ws),.rx_word_eop(RXV``_we),.rx_word_packet_sequence(), \
         .session_active(ACT),.control_fault(FLT),.rx_credit_error(CR),.tx_packet_error(TPE),.rx_packet_error(RPE), \
         .lane0_phy_tx_error(PTX[0]),.lane1_phy_tx_error(PTX[1]),.lane0_phy_rx_error(PRX[0]),.lane1_phy_rx_error(PRX[1]), \
         .lane0_tx_frame_error(TFE[0]),.lane1_tx_frame_error(TFE[1]),.lane0_rx_frame_error(RFE[0]),.lane1_rx_frame_error(RFE[1]));
@@ -121,8 +128,10 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     reg app_stop=0;
     assign a_rxv_rdy = (rxc_a==0) && !app_stop, b_rxv_rdy = (rxc_b==0) && !app_stop;
     wire a_rx_fire = a_rxv && a_rxv_rdy, b_rx_fire = b_rxv && b_rxv_rdy;
-    always @(posedge bond_a) if(a_rx_fire && a_rxe) ra=ra+1;
-    always @(posedge bond_b) if(b_rx_fire && b_rxe) rb=rb+1;
+    wire a_w_fire = a_rxv_wv && a_rxv_rdy, b_w_fire = b_rxv_wv && b_rxv_rdy;
+    function integer keep_bytes(input [3:0] k); begin keep_bytes = k[0]+k[1]+k[2]+k[3]; end endfunction
+    always @(posedge bond_a) if(a_rx_fire && a_rxe || a_w_fire && a_rxv_we) ra=ra+1;
+    always @(posedge bond_b) if(b_rx_fire && b_rxe || b_w_fire && b_rxv_we) rb=rb+1;
     // Count control-ish activity on each wire: words with a data symbol.
     integer da0=0,da1=0,db0=0,db1=0;
     always @(posedge a_tx0) if(a0_txc!=2'b11) da0=da0+1;
@@ -179,8 +188,18 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
 
     // Received bytes are checked against the sent counter pattern.
     reg [31:0] ea=0, eb=0; reg [1:0] ia=0, ib=0; integer bad=0, na=0, nb=0;
-    always @(posedge bond_a) if(a_rx_fire) na=na+1;
-    always @(posedge bond_b) if(b_rx_fire) nb=nb+1;
+    always @(posedge bond_a) if(a_rx_fire) na=na+1; else if(a_w_fire) na=na+keep_bytes(a_rxv_wk);
+    always @(posedge bond_b) if(b_rx_fire) nb=nb+1; else if(b_w_fire) nb=nb+keep_bytes(b_rxv_wk);
+    // 32-bit port: every packet is a whole number of words, so each word must
+    // be complete and equal to the next word of the sender's counter.
+    always @(posedge bond_a) if(a_w_fire) begin
+        if(a_rxv_wk!==4'hf || a_rxv_wd!==eb) bad=bad+1;
+        eb<=eb+1;
+    end
+    always @(posedge bond_b) if(b_w_fire) begin
+        if(b_rxv_wk!==4'hf || b_rxv_wd!==ea) bad=bad+1;
+        ea<=ea+1;
+    end
     always @(posedge bond_a) if(a_rx_fire) begin
         if(a_rxd!==eb[ia*8 +: 8]) bad=bad+1;
         ia<=ia+1; if(ia==3) eb<=eb+1;

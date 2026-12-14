@@ -422,6 +422,14 @@ jobs:
           # A profile-2 node (unpaced sender) and a profile-1 node (receiver
           # that needs pacing) must not establish a session.
           s2run profile -Ptb_bonded_tx_pacing.PROF_B=1 -Ptb_bonded_tx_pacing.EXPECT_NO_SESSION=1
+          # Stage 3 (Acorn default): the same with the 32-bit application RX
+          # port; the lanes and the sender are then the limits.
+          s2run w64 -Ptb_bonded_tx_pacing.RXW=32 -Ptb_bonded_tx_pacing.BEATS=16 \
+            -Ptb_bonded_tx_pacing.MIN_MBPS=115.0 -Ptb_bonded_tx_pacing.MAX_MBPS=125.0
+          s2run w256 -Ptb_bonded_tx_pacing.RXW=32 -Ptb_bonded_tx_pacing.BEATS=64 \
+            -Ptb_bonded_tx_pacing.MIN_MBPS=170.0 -Ptb_bonded_tx_pacing.MAX_MBPS=185.0
+          s2run wmixed -Ptb_bonded_tx_pacing.RXW=32 -Ptb_bonded_tx_pacing.MIXED=1 -Ptb_bonded_tx_pacing.RUN_US=600 \
+            -Ptb_bonded_tx_pacing.MIN_MBPS=85.0 -Ptb_bonded_tx_pacing.MAX_MBPS=185.0
 
       - name: Compile and run dual-clock packet ring regression
         run: |
