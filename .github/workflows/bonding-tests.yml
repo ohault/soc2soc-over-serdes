@@ -397,6 +397,31 @@ jobs:
             -Ptb_bonded_tx_pacing.RUN_US=600 -Ptb_bonded_tx_pacing.MIN_MBPS=45.0 -o /tmp/tb_tx_pacing_mixed $F
           vvp -n /tmp/tb_tx_pacing_mixed | tee /tmp/tb_tx_pacing_mixed.log
           grep -q '^PASS' /tmp/tb_tx_pacing_mixed.log
+          # Stage 2 (Acorn default with the packet-ring receiver): no pacing,
+          # 32 packets in flight, 16384-word rings, byte grant 65408, CREDIT
+          # every 16 packets / 8 KB. The 8-bit application port (one byte per
+          # bonding cycle) is then the only limit.
+          S2="-Ptb_bonded_tx_pacing.NUM=0 -Ptb_bonded_tx_pacing.RXIMPL=1 -Ptb_bonded_tx_pacing.WIN=8 \
+            -Ptb_bonded_tx_pacing.PKTS=32 -Ptb_bonded_tx_pacing.STORE=16384 -Ptb_bonded_tx_pacing.CBYTES=65408 \
+            -Ptb_bonded_tx_pacing.QDEPTH=64 -Ptb_bonded_tx_pacing.CUP=16 -Ptb_bonded_tx_pacing.CUPB=8192 \
+            -Ptb_bonded_tx_pacing.ELASTIC=16384 -Ptb_bonded_tx_pacing.PROF_A=2 -Ptb_bonded_tx_pacing.PROF_B=2"
+          s2run() {
+            tag=$1; shift
+            iverilog -g2012 -Wall -s tb_bonded_tx_pacing $S2 "$@" -o /tmp/tb_tx_pacing_s2_$tag $F
+            vvp -n /tmp/tb_tx_pacing_s2_$tag | tee /tmp/tb_tx_pacing_s2_$tag.log
+            grep -q '^PASS' /tmp/tb_tx_pacing_s2_$tag.log
+            if grep -q '^ERROR' /tmp/tb_tx_pacing_s2_$tag.log; then exit 1; fi
+          }
+          s2run 64 -Ptb_bonded_tx_pacing.BEATS=16 -Ptb_bonded_tx_pacing.MIN_MBPS=99.0 -Ptb_bonded_tx_pacing.MAX_MBPS=100.5
+          s2run mixed -Ptb_bonded_tx_pacing.MIXED=1 -Ptb_bonded_tx_pacing.RUN_US=600 -Ptb_bonded_tx_pacing.MIN_MBPS=80.0 \
+            -Ptb_bonded_tx_pacing.MAX_MBPS=100.5
+          # Application stopped for 1 ms with 4 KB packets in flight: credits
+          # must stop the senders before any buffer overflows.
+          s2run stop -Ptb_bonded_tx_pacing.BEATS=1024 -Ptb_bonded_tx_pacing.STOP_US=1000 \
+            -Ptb_bonded_tx_pacing.MIN_MBPS=99.0 -Ptb_bonded_tx_pacing.MAX_MBPS=100.5
+          # A profile-2 node (unpaced sender) and a profile-1 node (receiver
+          # that needs pacing) must not establish a session.
+          s2run profile -Ptb_bonded_tx_pacing.PROF_B=1 -Ptb_bonded_tx_pacing.EXPECT_NO_SESSION=1
 
       - name: Compile and run dual-clock packet ring regression
         run: |

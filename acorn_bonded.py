@@ -36,7 +36,7 @@ class BondedAcornSoC(SoC2SoC):
         rx_fifo_depth=64,
         tester_gap=0,
         tester_packet_bytes=64,
-        tx_rate_percent=90,
+        tx_rate_percent=None,
         rx_store_impl=1,
         rx_fatal_store_errors=True,
         **kwargs,
@@ -47,8 +47,20 @@ class BondedAcornSoC(SoC2SoC):
             raise ValueError("rx_fifo_depth must be a power of two >= 2")
         if tester_packet_bytes > max_payload:
             raise ValueError("tester_packet_bytes must not exceed max_payload")
+        # The packet-ring receiver stores faster than the lanes deliver, so the
+        # sender needs no pacing in front of it; the slot store needs 90 %.
+        if tx_rate_percent is None:
+            tx_rate_percent = 0 if rx_store_impl == 1 else 90
         if not (0 <= tx_rate_percent <= 100):
             raise ValueError("tx_rate_percent must be between 0 (no pacing) and 100")
+        if tx_rate_percent == 0 and rx_store_impl != 1:
+            raise ValueError("an unpaced sender (tx_rate_percent=0) needs the packet-ring receiver (rx_store_impl=1) on both peers")
+        # PROFILE_ID names the receiver the sender relies on, and both peers
+        # must agree on it (HELLO check): 2 = unpaced sender and packet-ring
+        # receiver, so a peer whose receiver needs pacing refuses the session
+        # instead of overflowing; 1 otherwise.
+        unpaced = tx_rate_percent == 0
+        profile_id = 2 if unpaced else 1
         if not (0 < session_id < (1 << 64)):
             raise ValueError("session_id must be a non-zero unsigned 64-bit value")
         if peer_id == expected_peer_id:
@@ -90,10 +102,15 @@ class BondedAcornSoC(SoC2SoC):
             rx_fifo_depth=rx_fifo_depth,
             qpll=self.qpll,
             tx_rate=(tx_rate_percent, 100) if tx_rate_percent else None,
-            # 8 packets in flight, CREDIT every 4 packets / 4 KB / 20 us: one
-            # CREDIT per small packet, sent on both lanes, saturates the lanes.
+            profile_id=profile_id,
+            # Paced: 8 packets in flight, CREDIT every 4 packets / 4 KB / 20 us
+            # (one CREDIT per small packet, sent on both lanes, saturates the
+            # lanes). Unpaced: 32 packets in flight and a 16384-word ring per
+            # lane (byte grant 65408: 15 packets of 4 KB), CREDIT every 16
+            # packets / 8 KB / 20 us.
             reorder_window=8,
-            credit_update=(4, 4096, 2000),
+            credit_update=(16, 8192, 2000) if unpaced else (4, 4096, 2000),
+            rx_ring=(32, 16384, 64) if unpaced else None,
             # With 8 packets in flight alternating over 2 lanes, at most 3 can
             # follow a frame on its lane while it is output: ~12.4 KB plus
             # CONTROL frames.
@@ -168,7 +185,7 @@ def main():
     parser.add_target_argument("--rx-fifo-depth", default=64, type=int, help="Per-lane PHY RX word FIFO depth (the GTP RX cannot be stalled: 16 overflows while a lane handles a CONTROL frame under traffic).")
     parser.add_target_argument("--tester-gap", default=0, type=int, help="Idle cycles after each test packet (0: back to back; the DATA pacing keeps the receiver from overflowing).")
     parser.add_target_argument("--tester-packet-bytes", default=64, type=int, help="Test packet size in bytes (multiple of 4, 4 to 4096), or 0 for mixed sizes from 4 to 4096 (see BondedPatternTester.MIXED_SIZES).")
-    parser.add_target_argument("--tx-rate-percent", default=90, type=int, help="DATA pacing in percent of one payload byte per sys cycle (the peer's receive rate); 0 disables it, which lets large packets overflow the peer's PHY RX FIFO.")
+    parser.add_target_argument("--tx-rate-percent", default=None, type=int, help="DATA pacing in percent of one payload byte per sys cycle. Default: 0 (no pacing, PROFILE_ID 2) with the packet-ring receiver, 90 with the slot store (PROFILE_ID 1). Both peers must use the same setting.")
     parser.add_target_argument("--rx-store-impl", default=1, type=int, choices=[0, 1], help="RX payload store: 1 (default) = packet ring per lane written as frames arrive, 0 = frame buffer per lane and slot store (see rtl/bonded_two_lane_rx.sv). The two interoperate.")
     parser.add_target_argument("--rx-fatal-store-errors", default=1, type=int, choices=[0, 1], help="1 (default): end the session on an RX packet or credit error; 0: only report it (see rtl/bonded_two_lane_node.sv).")
     for lane in (0, 1):

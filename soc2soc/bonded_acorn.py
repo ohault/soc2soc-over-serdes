@@ -203,6 +203,7 @@ class AcornBondedSerdes(LiteXModule):
         rx_elastic_depth=64,
         rx_store_impl=0,
         rx_fatal_store_errors=False,
+        rx_ring=None,
     ):
         # tx_rate: (num, den) DATA pacing in payload bytes per sys cycle, or
         # None. The peer stores received payload at most one byte per cycle
@@ -219,11 +220,23 @@ class AcornBondedSerdes(LiteXModule):
         # frame buffer per lane and slot store. 1: a packet ring per lane,
         # written while a frame arrives and merged in packet order; a lane
         # then stalls for one cycle per frame only. Both use the same grants.
+        # rx_ring: (packets, words, queue_depth) for the packet-ring store, or
+        # None for the RTL defaults (reorder_window packets, a ring of
+        # reorder_window x 1024 words per lane): packet grant, 32-bit words
+        # per lane ring and descriptor queue depth. The byte grant is
+        # 4 x words - 4 x packets, so that every packet in flight fits in one
+        # lane's ring whatever its size and lane.
         # rx_fatal_store_errors: rx_packet_error and rx_credit_error end the
         # session (see rtl/bonded_two_lane_node.sv) instead of only being
         # reported.
         if rx_store_impl not in (0, 1):
             raise ValueError("rx_store_impl must be 0 or 1")
+        if rx_ring is not None:
+            packets, words, depth = rx_ring
+            if rx_store_impl != 1:
+                raise ValueError("rx_ring applies to rx_store_impl=1 only")
+            if words & (words - 1) or depth & (depth - 1) or depth < 2 * packets:
+                raise ValueError("rx_ring: words and queue_depth must be powers of two, queue_depth >= 2 x packets")
         self.sink = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
@@ -388,6 +401,12 @@ class AcornBondedSerdes(LiteXModule):
             p_CREDIT_UPDATE_DELAY_CYCLES=credit_update[2] if credit_update else 0,
             p_RX_PHY_STALLABLE=0,
             p_RX_STORE_IMPL=rx_store_impl,
+            **({} if rx_ring is None else dict(
+                p_RX_CREDIT_PACKETS=rx_ring[0],
+                p_RX_STORE_WORDS=rx_ring[1],
+                p_RX_CREDIT_BYTES=4*rx_ring[1] - 4*rx_ring[0],
+                p_RX_DESC_QUEUE_DEPTH=rx_ring[2],
+            )),
             p_RX_FATAL_STORE_ERRORS=int(bool(rx_fatal_store_errors)),
             p_LOCAL_PEER_ID=peer_id,
             p_EXPECTED_PEER_ID=expected_peer_id,
