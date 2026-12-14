@@ -12,7 +12,15 @@ module bonded_packet_tx #(
     parameter integer LANE_INDEX_WIDTH = (LANE_COUNT <= 1) ? 1 : $clog2(LANE_COUNT),
     // Packet buffers: with 2, the next packet is collected while the previous
     // one is sent (a paced lane sends a 4 KB packet in tens of microseconds).
-    parameter integer PACKET_SLOTS = 2
+    parameter integer PACKET_SLOTS = 2,
+    // Lane choice for each packet. 0: strict alternation. 1 (two lanes only):
+    // the lane with fewer bytes dispatched, each packet counted as its length
+    // plus LANE_POLICY_OVERHEAD_BYTES (the frame envelope); ties alternate.
+    // The difference is clamped to one maximum packet, so a lane that went
+    // idle is not owed more than that. Packets still leave in sequence order,
+    // so sequences increase on each lane whatever the choice.
+    parameter integer LANE_POLICY = 0,
+    parameter integer LANE_POLICY_OVERHEAD_BYTES = 32
 ) (
     input  wire clk,
     input  wire rst,
@@ -61,6 +69,15 @@ module bonded_packet_tx #(
     reg [LANE_INDEX_WIDTH-1:0] next_lane;
     reg [31:0] next_packet_sequence;
     reg [15:0] collecting_packet_bytes;
+    // Bytes dispatched on lane 0 minus bytes dispatched on lane 1.
+    localparam integer DEFICIT_MAX = MAX_PACKET_BYTES + LANE_POLICY_OVERHEAD_BYTES;
+    reg signed [17:0] lane_deficit;
+    wire signed [17:0] dispatch_cost = $signed({2'b00, slot_length[rslot]}) + LANE_POLICY_OVERHEAD_BYTES;
+    wire [LANE_INDEX_WIDTH-1:0] chosen_lane =
+        (LANE_POLICY == 0 || LANE_COUNT != 2) ? next_lane :
+        (lane_deficit < 0) ? 0 : (lane_deficit > 0) ? 1 : next_lane;
+    wire signed [17:0] deficit_next =
+        (chosen_lane == 0) ? lane_deficit + dispatch_cost : lane_deficit - dispatch_cost;
     localparam integer KEEP_COUNT_WIDTH = (KEEP_WIDTH < 1) ? 1 : $clog2(KEEP_WIDTH+1);
     function [KEEP_COUNT_WIDTH-1:0] keep_count(input [KEEP_WIDTH-1:0] keep);
         integer n;
@@ -100,6 +117,10 @@ module bonded_packet_tx #(
             $error("MAX_PACKET_BYTES must be in range 1..4096");
         if (PACKET_SLOTS < 1)
             $error("PACKET_SLOTS must be positive");
+        if (LANE_POLICY < 0 || LANE_POLICY > 1 || (LANE_POLICY == 1 && LANE_COUNT != 2))
+            $error("LANE_POLICY must be 0, or 1 with two lanes");
+        if (LANE_POLICY_OVERHEAD_BYTES < 0 || LANE_POLICY_OVERHEAD_BYTES > 1024)
+            $error("LANE_POLICY_OVERHEAD_BYTES must be in range 0..1024");
     end
 
     always @* begin
@@ -129,6 +150,7 @@ module bonded_packet_tx #(
             send_index <= 0;
             selected_lane <= 0;
             next_lane <= 0;
+            lane_deficit <= 0;
             next_packet_sequence <= 0;
             packet_error <= 1'b0;
             collecting_packet_bytes <= 0;
@@ -176,7 +198,14 @@ module bonded_packet_tx #(
                 if (slot_full[rslot]) begin
                     sending <= 1'b1;
                     send_index <= 0;
-                    selected_lane <= next_lane;
+                    selected_lane <= chosen_lane;
+                    if (chosen_lane == LANE_COUNT-1)
+                        next_lane <= 0;
+                    else
+                        next_lane <= chosen_lane + 1'b1;
+                    if (LANE_POLICY == 1)
+                        lane_deficit <= (deficit_next > DEFICIT_MAX) ? DEFICIT_MAX :
+                                        (deficit_next < -DEFICIT_MAX) ? -DEFICIT_MAX : deficit_next;
                 end
             end else if (lane_ready[selected_lane]) begin
                 if (send_last) begin
@@ -184,10 +213,6 @@ module bonded_packet_tx #(
                     send_index <= 0;
                     slot_full[rslot] <= 1'b0;
                     rslot <= slot_next(rslot);
-                    if (next_lane == LANE_COUNT-1)
-                        next_lane <= 0;
-                    else
-                        next_lane <= next_lane + 1'b1;
                 end else begin
                     send_index <= send_index + 1'b1;
                 end

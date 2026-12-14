@@ -36,6 +36,7 @@ _BONDED_RTL = (
     "bonded_wire_rx_demux.sv",
     "bonded_wire_rx_framer.sv",
     "bonded_sync_byte_fifo.sv",
+    "bonded_sync_word_fifo.sv",
     "bonded_two_lane_cdc.sv",
     "bonded_packet_rx.sv",
     "bonded_dc_ram.sv",
@@ -205,6 +206,8 @@ class AcornBondedSerdes(LiteXModule):
         rx_fatal_store_errors=False,
         rx_ring=None,
         app_rx_width=8,
+        tx_lane_fifo_beats=0,
+        lane_policy=0,
     ):
         # tx_rate: (num, den) DATA pacing in payload bytes per sys cycle, or
         # None. The peer stores received payload at most one byte per cycle
@@ -230,6 +233,12 @@ class AcornBondedSerdes(LiteXModule):
         # app_rx_width: 8 or 32 (packet-ring store only), the width of
         # self.source: 32-bit beats carry a 4-bit byte keep, full except on
         # the last beat of a packet.
+        # tx_lane_fifo_beats: per-lane TX packet FIFO in the GTP TX clock, in
+        # 32-bit beats (0 = none; 1024 holds a 4 KB packet), so that both lanes
+        # stay busy with large packets (see rtl/bonded_two_lane_tx.sv).
+        # lane_policy: 0 = packets alternate between the lanes, 1 = each packet
+        # goes to the lane with fewer bytes sent (packet-ring receiver on the
+        # peer only: the slot store's reorder window assumes alternation).
         # rx_fatal_store_errors: rx_packet_error and rx_credit_error end the
         # session (see rtl/bonded_two_lane_node.sv) instead of only being
         # reported.
@@ -243,6 +252,10 @@ class AcornBondedSerdes(LiteXModule):
                 raise ValueError("rx_ring applies to rx_store_impl=1 only")
             if words & (words - 1) or depth & (depth - 1) or depth < 2 * packets:
                 raise ValueError("rx_ring: words and queue_depth must be powers of two, queue_depth >= 2 x packets")
+        if tx_lane_fifo_beats and (tx_lane_fifo_beats < 2 or tx_lane_fifo_beats & (tx_lane_fifo_beats - 1)):
+            raise ValueError("tx_lane_fifo_beats must be 0 or a power of two >= 2")
+        if lane_policy not in (0, 1) or (lane_policy == 1 and rx_store_impl != 1):
+            raise ValueError("lane_policy must be 0, or 1 with rx_store_impl=1")
         self.sink = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
@@ -426,6 +439,8 @@ class AcornBondedSerdes(LiteXModule):
                 p_RX_DESC_QUEUE_DEPTH=rx_ring[2],
             )),
             p_RX_FATAL_STORE_ERRORS=int(bool(rx_fatal_store_errors)),
+            p_TX_LANE_FIFO_BEATS=tx_lane_fifo_beats,
+            p_LANE_POLICY=lane_policy,
             p_LOCAL_PEER_ID=peer_id,
             p_EXPECTED_PEER_ID=expected_peer_id,
             p_SESSION_ID=session_id,

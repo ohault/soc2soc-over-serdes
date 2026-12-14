@@ -17,7 +17,17 @@ module bonded_two_lane_tx #(
     parameter integer TX_RATE_NUM = 0,
     parameter integer TX_RATE_DEN = 1,
     parameter integer TX_RATE_BURST_BYTES = 64,
-    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES = 0
+    parameter integer TX_RATE_PACKET_OVERHEAD_BYTES = 0,
+    // Per-lane DATA FIFO in the lane clock, in beats, between the asynchronous
+    // lane FIFO and the encoder (0 = none). With room for a whole packet, the
+    // scheduler hands a packet to one lane and moves on to the other while the
+    // first is still sending it, so both lanes stay busy with large packets.
+    parameter integer TX_LANE_FIFO_BEATS = 0,
+    // Lane choice (see bonded_packet_tx): 0 = strict alternation, 1 = the
+    // lane with fewer bytes dispatched, each packet counted as its length plus
+    // LANE_POLICY_OVERHEAD_BYTES.
+    parameter integer LANE_POLICY = 0,
+    parameter integer LANE_POLICY_OVERHEAD_BYTES = 32
 ) (
     input wire bond_clk,
     input wire bond_rst_n,
@@ -57,6 +67,8 @@ module bonded_two_lane_tx #(
     wire [31:0] sched_packet_length;
     wire [META_WIDTH-1:0] fifo0_in, fifo1_in, fifo0_out, fifo1_out;
     wire fifo0_wr_ready, fifo1_wr_ready;
+    wire [META_WIDTH-1:0] afifo0_out, afifo1_out;
+    wire afifo0_rd_valid, afifo1_rd_valid, afifo0_rd_ready, afifo1_rd_ready;
     wire fifo0_rd_valid, fifo1_rd_valid;
     wire enc0_in_ready, enc1_in_ready;
     wire ctrl0_wr_ready,ctrl1_wr_ready,ctrl0_rd_valid,ctrl1_rd_valid;
@@ -128,6 +140,8 @@ module bonded_two_lane_tx #(
     initial begin
         if(TX_RATE_NUM<0 || TX_RATE_DEN<=0 || TX_RATE_BURST_BYTES<KEEP_WIDTH)
             $error("invalid DATA pacing parameters");
+        if(TX_LANE_FIFO_BEATS!=0 && (TX_LANE_FIFO_BEATS<2 || (TX_LANE_FIFO_BEATS & (TX_LANE_FIFO_BEATS-1))!=0))
+            $error("TX_LANE_FIFO_BEATS must be 0 or a power of two >= 2");
     end
     reg signed [31:0] rate_tokens;
     wire rate_ok = (TX_RATE_NUM==0) || !rate_tokens[31];
@@ -148,7 +162,8 @@ module bonded_two_lane_tx #(
     assign sched_ready={fifo1_wr_ready && rate_ok,fifo0_wr_ready && rate_ok};
     bonded_packet_tx #(
         .DATA_WIDTH(DATA_WIDTH),.LANE_COUNT(LANE_COUNT),
-        .MAX_PACKET_BYTES(MAX_PACKET_BYTES)
+        .MAX_PACKET_BYTES(MAX_PACKET_BYTES),
+        .LANE_POLICY(LANE_POLICY),.LANE_POLICY_OVERHEAD_BYTES(LANE_POLICY_OVERHEAD_BYTES)
     ) scheduler (
         .clk(bond_clk),.rst(!bond_rst_n),
         .tx_valid(tx_valid),.tx_ready(tx_ready),.tx_data(tx_data),
@@ -175,14 +190,47 @@ module bonded_two_lane_tx #(
         .wr_clk(bond_clk),.wr_rst_n(bond_rst_n && lane0_rst_n),
         .wr_valid(sched_valid[0] && rate_ok),.wr_ready(fifo0_wr_ready),.wr_data(fifo0_in),
         .rd_clk(lane0_clk),.rd_rst_n(bond_rst_n && lane0_rst_n),
-        .rd_valid(fifo0_rd_valid),.rd_ready(enc0_in_ready),.rd_data(fifo0_out)
+        .rd_valid(afifo0_rd_valid),.rd_ready(afifo0_rd_ready),.rd_data(afifo0_out)
     );
     bonded_async_fifo #(.DATA_WIDTH(META_WIDTH),.DEPTH(FIFO_DEPTH)) lane1_fifo (
         .wr_clk(bond_clk),.wr_rst_n(bond_rst_n && lane1_rst_n),
         .wr_valid(sched_valid[1] && rate_ok),.wr_ready(fifo1_wr_ready),.wr_data(fifo1_in),
         .rd_clk(lane1_clk),.rd_rst_n(bond_rst_n && lane1_rst_n),
-        .rd_valid(fifo1_rd_valid),.rd_ready(enc1_in_ready),.rd_data(fifo1_out)
+        .rd_valid(afifo1_rd_valid),.rd_ready(afifo1_rd_ready),.rd_data(afifo1_out)
     );
+
+    // Optional lane-clock DATA FIFO behind each asynchronous lane FIFO. It is
+    // flushed whenever the asynchronous FIFO is (datapath or lane reset), so
+    // the pair behaves as one deeper FIFO: reset asserts asynchronously and
+    // is released two lane clock cycles later.
+    generate
+        if (TX_LANE_FIFO_BEATS > 0) begin : lane_fifo
+            (* async_reg = "true" *) reg [1:0] lane0_fifo_rst_sync, lane1_fifo_rst_sync;
+            always @(posedge lane0_clk or negedge bond_rst_n or negedge lane0_rst_n) begin
+                if(!bond_rst_n || !lane0_rst_n) lane0_fifo_rst_sync<=2'b00;
+                else lane0_fifo_rst_sync<={lane0_fifo_rst_sync[0],1'b1};
+            end
+            always @(posedge lane1_clk or negedge bond_rst_n or negedge lane1_rst_n) begin
+                if(!bond_rst_n || !lane1_rst_n) lane1_fifo_rst_sync<=2'b00;
+                else lane1_fifo_rst_sync<={lane1_fifo_rst_sync[0],1'b1};
+            end
+            bonded_sync_word_fifo #(.WIDTH(META_WIDTH),.DEPTH(TX_LANE_FIFO_BEATS)) lane0_packet_fifo (
+                .clk(lane0_clk),.rst(!lane0_fifo_rst_sync[1]),
+                .in_valid(afifo0_rd_valid),.in_ready(afifo0_rd_ready),.in_data(afifo0_out),
+                .out_valid(fifo0_rd_valid),.out_ready(enc0_in_ready),.out_data(fifo0_out),
+                .full(),.empty(),.level()
+            );
+            bonded_sync_word_fifo #(.WIDTH(META_WIDTH),.DEPTH(TX_LANE_FIFO_BEATS)) lane1_packet_fifo (
+                .clk(lane1_clk),.rst(!lane1_fifo_rst_sync[1]),
+                .in_valid(afifo1_rd_valid),.in_ready(afifo1_rd_ready),.in_data(afifo1_out),
+                .out_valid(fifo1_rd_valid),.out_ready(enc1_in_ready),.out_data(fifo1_out),
+                .full(),.empty(),.level()
+            );
+        end else begin : no_lane_fifo
+            assign fifo0_rd_valid=afifo0_rd_valid; assign afifo0_rd_ready=enc0_in_ready; assign fifo0_out=afifo0_out;
+            assign fifo1_rd_valid=afifo1_rd_valid; assign afifo1_rd_ready=enc1_in_ready; assign fifo1_out=afifo1_out;
+        end
+    endgenerate
 
     bonded_async_fifo #(.DATA_WIDTH(214),.DEPTH(FIFO_DEPTH)) lane0_control_fifo (
         .wr_clk(bond_clk),.wr_rst_n(control_rst_n && lane0_rst_n),

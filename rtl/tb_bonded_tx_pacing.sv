@@ -19,7 +19,8 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     // packets, CUP KB or 20 us; CUP=1 advertises every change).
     parameter integer WIN=4, parameter integer CUP=1,
     // MIXED=1: packet n has the size of soc2soc/bonded_tester.py's mixed mode
-    // (4 bytes to 4 KB, in equal shares) instead of BEATS beats.
+    // (4 bytes to 4 KB, in equal shares) instead of BEATS beats. MIXED=2:
+    // 4 KB and 4-byte packets alternate.
     parameter integer MIXED=0,
     // Per-lane RX elastic FIFO (bytes): it must absorb what arrives on a lane
     // while its decoder outputs a validated frame (see bonded_wire_rx_lane).
@@ -43,7 +44,10 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
     // Application RX port width of both nodes (APP_RX_WIDTH): 8 or 32 (32
     // needs the packet-ring store; the slow reader then takes one word every
     // RX_EVERY cycles).
-    parameter integer RXW=8);
+    parameter integer RXW=8,
+    // TX lane-clock packet FIFO in beats (TX_LANE_FIFO_BEATS, 0 = none) and
+    // lane choice (LANE_POLICY) of both nodes.
+    parameter integer TXFIFO=0, parameter integer POLICY=0);
     defparam node_a.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     defparam node_b.node.control_manager.HELLO_RETRY_CYCLES = 20000;
     reg bond_a=0,bond_b=0,a_tx0=0,a_tx1=0,b_tx0=0,b_tx1=0;
@@ -86,7 +90,8 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
         .LOCAL_PEER_ID(PEER),.EXPECTED_PEER_ID(EXP),.SESSION_ID(64'd1),.PROFILE_ID(PROF), \
         .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.REORDER_WINDOW(WIN),.RX_ELASTIC_DEPTH(ELASTIC),.CREDIT_UPDATE_PACKETS(CUP),.CREDIT_UPDATE_BYTES(CUPB), \
         .RX_CREDIT_PACKETS(PKTS),.RX_STORE_WORDS(STORE),.RX_CREDIT_BYTES(CBYTES),.RX_DESC_QUEUE_DEPTH(QDEPTH), \
-        .CREDIT_UPDATE_DELAY_CYCLES(CUP==1 ? 0 : 2000),.TX_RATE_NUM(NUM),.TX_RATE_DEN(DEN),.TX_RATE_BURST_BYTES(BURST),.TX_RATE_PACKET_OVERHEAD_BYTES(OVH)) N ( \
+        .CREDIT_UPDATE_DELAY_CYCLES(CUP==1 ? 0 : 2000),.TX_RATE_NUM(NUM),.TX_RATE_DEN(DEN),.TX_RATE_BURST_BYTES(BURST),.TX_RATE_PACKET_OVERHEAD_BYTES(OVH), \
+        .TX_LANE_FIFO_BEATS(TXFIFO),.LANE_POLICY(POLICY)) N ( \
         .bond_clk(BCLK),.bond_rst_n(BRST),.lane0_up(UP0),.lane1_up(UP1), \
         .lane0_tx_clk(TX0),.lane0_tx_rst_n(TXRST),.lane0_phy_tx_valid(T0V),.lane0_phy_tx_ready(1'b1), \
         .lane0_phy_tx_data(T0D),.lane0_phy_tx_ctrl(T0C), \
@@ -117,7 +122,8 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
             case(idx) 0: mixed_beats=16; 1: mixed_beats=1; 2: mixed_beats=375; 3: mixed_beats=64;
                 4: mixed_beats=8; 5: mixed_beats=1024; 6: mixed_beats=32; default: mixed_beats=4; endcase
         end endfunction
-    wire [15:0] la = MIXED ? mixed_beats(pa)-1 : BEATS-1, lb = MIXED ? mixed_beats(pb)-1 : BEATS-1;
+    wire [15:0] la = MIXED==2 ? ((pa & 1) ? 0 : 1023) : MIXED ? mixed_beats(pa)-1 : BEATS-1,
+                lb = MIXED==2 ? ((pb & 1) ? 0 : 1023) : MIXED ? mixed_beats(pb)-1 : BEATS-1;
     wire ga_s=(ba==0), ga_e=(ba==la), gb_s=(bb==0), gb_e=(bb==lb);
     always @(posedge bond_a) if(gapa>0) gapa<=gapa-1; else if(ga_v && a_txr) begin ba<=(ba==la)?0:ba+1; ca<=ca+1; if(ba==la) begin pa=pa+1; gapa<=GAP; end end
     always @(posedge bond_b) if(gapb>0) gapb<=gapb-1; else if(gb_v && b_txr) begin bb<=(bb==lb)?0:bb+1; cb<=cb+1; if(bb==lb) begin pb=pb+1; gapb<=GAP; end end
@@ -242,10 +248,14 @@ module tb_bonded_tx_pacing #(parameter integer GAP=0, parameter integer FIFO=64,
         report;
         mbps_ab=(nb-nb0)*1000.0/($realtime-t0);
         mbps_ba=(na-na0)*1000.0/($realtime-t0);
-        if(MIXED) $display("pacing %0d/%0d, mixed-size packets: A->B %0.1f MB/s, B->A %0.1f MB/s, %0d byte mismatches",
+        if(MIXED==2) $display("pacing %0d/%0d, alternating 4 KB and 4-byte packets: A->B %0.1f MB/s, B->A %0.1f MB/s, %0d byte mismatches",
+            NUM, DEN, mbps_ab, mbps_ba, bad);
+        else if(MIXED) $display("pacing %0d/%0d, mixed-size packets: A->B %0.1f MB/s, B->A %0.1f MB/s, %0d byte mismatches",
             NUM, DEN, mbps_ab, mbps_ba, bad);
         else $display("pacing %0d/%0d, %0d-byte packets: A->B %0.1f MB/s, B->A %0.1f MB/s, %0d byte mismatches",
             NUM, DEN, BEATS*4, mbps_ab, mbps_ba, bad);
+        $display("TX lane FIFO %0d beats, lane policy %0d; wire words with data A lanes %0d/%0d, B lanes %0d/%0d",
+            TXFIFO, POLICY, da0, da1, db0, db1);
         $display("RX store A=%0d B=%0d, elastic FIFO high-water mark of %0d bytes: A lanes %0d/%0d, B lanes %0d/%0d",
             RXIMPL_A, RXIMPL_B, ELASTIC, ehw_a0, ehw_a1, ehw_b0, ehw_b1);
         $display("high-water marks: PHY RX FIFO of %0d words A %0d/%0d B %0d/%0d; ring of %0d words A %0d B %0d; descriptor queue of %0d A %0d B %0d",

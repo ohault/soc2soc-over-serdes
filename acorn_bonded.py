@@ -119,6 +119,12 @@ class BondedAcornSoC(SoC2SoC):
             rx_elastic_depth=16384,
             rx_store_impl=rx_store_impl,
             rx_fatal_store_errors=rx_fatal_store_errors,
+            # Unpaced: a 4 KB TX FIFO per lane, so that the next packet goes to
+            # the other lane while one is sent, and each packet on the lane
+            # with fewer bytes sent (the peer's packet-ring receiver accepts
+            # any lane order).
+            tx_lane_fifo_beats=1024 if unpaced else 0,
+            lane_policy=1 if unpaced else 0,
         )
 
         # Generate and verify fixed-size bidirectional DATA packets after

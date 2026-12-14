@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // End-to-end TX loopback with independent clocks, multi-beat packets and
 // deterministic downstream stalls: scheduler -> async FIFOs -> wire TX/RX.
-module tb_bonded_two_lane_tx;
+// TXFIFO: TX_LANE_FIFO_BEATS of the DUT (0 = no lane-clock packet FIFO).
+module tb_bonded_two_lane_tx #(parameter integer TXFIFO=0);
     reg bond_clk=0,lane0_clk=0,lane1_clk=0;
     always #4 bond_clk=~bond_clk;
     always #5 lane0_clk=~lane0_clk;
@@ -25,7 +26,7 @@ module tb_bonded_two_lane_tx;
     assign l1r=d1in_ready && !stall1;
 
     bonded_two_lane_tx #(.DATA_WIDTH(32),.FIFO_DEPTH(16),.MAX_PACKET_BYTES(64),
-                         .LANE0_ID(0),.LANE1_ID(1)) dut (
+                         .LANE0_ID(0),.LANE1_ID(1),.TX_LANE_FIFO_BEATS(TXFIFO)) dut (
         .bond_clk(bond_clk),.bond_rst_n(bond_rst_n),.global_rst_n(bond_rst_n),
         .control_rst_n(bond_rst_n),.session_reset_toggle(1'b0),.session_id(session_id),
         .remote_byte_limit(64'd16384),.remote_packet_limit(32'd64),

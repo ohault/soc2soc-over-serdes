@@ -111,7 +111,7 @@ Scheduling rules:
 1. CONTROL has strict priority over DATA at each lane's frame boundary.
 2. A CONTROL frame already being transmitted is not preempted; DATA frames are not interleaved.
 3. CREDIT, RESET, ERROR, HELLO/READY and PING/PONG use the reserved CONTROL path.
-4. DATA scheduling uses round-robin among lanes with DATA capacity and remote credits.
+4. DATA scheduling sends each packet on a lane with DATA capacity once remote credits are reserved. The lane choice is local to the sender: round-robin, or the lane with fewer bytes sent so far (`LANE_POLICY=1` of `bonded_packet_tx`), which keeps both lanes busy when packet sizes vary. Packets are dispatched in packet_sequence order, so packet_sequence increases on each lane whatever the choice. A receiver must not assume alternation: the packet-ring receiver (`RX_STORE_IMPL=1`) merges on packet_sequence and bounds its memory by the credits only; the slot store's reorder window assumes round-robin and must be paired with a round-robin sender.
 5. CONTROL RX is always serviced independently of application RX backpressure.
 6. If a control queue is full, coalesce replaceable state updates (especially CREDIT) to the newest cumulative values; never discard RESET/ERROR silently.
 7. If control delivery cannot be confirmed by the liveness timeout, fault/restart the session. v0 does not retransmit DATA.

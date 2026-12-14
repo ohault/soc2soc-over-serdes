@@ -17,6 +17,10 @@ module bonded_two_lane_endpoint #(
     parameter integer TX_RATE_DEN = 1,
     parameter integer TX_RATE_BURST_BYTES = 64,
     parameter integer TX_RATE_PACKET_OVERHEAD_BYTES = 0,
+    // TX lane-clock packet FIFO (beats, 0 = none) and lane choice (see bonded_two_lane_tx).
+    parameter integer TX_LANE_FIFO_BEATS = 0,
+    parameter integer LANE_POLICY = 0,
+    parameter integer LANE_POLICY_OVERHEAD_BYTES = 32,
     // RX payload store (see bonded_two_lane_rx); 0 is the slot store, 1 the
     // per-lane packet rings, which the other RX_* parameters size.
     parameter integer RX_STORE_IMPL = 0,
@@ -124,7 +128,8 @@ module bonded_two_lane_endpoint #(
         .LANE0_ID(LANE0_ID), .LANE1_ID(LANE1_ID),
         .TX_RATE_NUM(TX_RATE_NUM),.TX_RATE_DEN(TX_RATE_DEN),
         .TX_RATE_BURST_BYTES(TX_RATE_BURST_BYTES),
-        .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES)
+        .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES),
+        .TX_LANE_FIFO_BEATS(TX_LANE_FIFO_BEATS),.LANE_POLICY(LANE_POLICY),.LANE_POLICY_OVERHEAD_BYTES(LANE_POLICY_OVERHEAD_BYTES)
     ) tx_path (
         .bond_clk(bond_clk), .bond_rst_n(datapath_rst_n), .global_rst_n(bond_rst_n),
         .control_rst_n(control_tx_rst_n), .session_reset_toggle(session_rx_flush_toggle),

@@ -13,7 +13,11 @@
 // in both directions again.
 module tb_bonded_gtp_one_side_reset #(parameter integer PHY_RX_FIFO_DEPTH=64,
                                     parameter integer GAP_CYCLES=112,
-                                    parameter integer RXIMPL=0);
+                                    parameter integer RXIMPL=0,
+                                    // Packet size in 32-bit beats (16 = 64 bytes, up to 1024),
+                                    // and TX_LANE_FIFO_BEATS and LANE_POLICY of both nodes.
+                                    parameter integer BEATS=16,
+                                    parameter integer TXFIFO=0, parameter integer POLICY=0);
     reg bond_a=0,bond_b=0,a_tx0=0,a_tx1=0,b_tx0=0,b_tx1=0;
     always #5      bond_a=~bond_a;
     always #5.0007 bond_b=~bond_b;
@@ -47,24 +51,28 @@ module tb_bonded_gtp_one_side_reset #(parameter integer PHY_RX_FIFO_DEPTH=64,
     wire [7:0] a_rxd,b_rxd;
     wire [31:0] a_seq,b_seq;
     wire unused_a0,unused_a1,unused_b0,unused_b1;
+    // Packets each way required within 400 us after a reset. The byte-wide
+    // receive port takes ~41 us per 4 KB packet and the session comes up
+    // ~250 us into the first window.
+    localparam integer MIN_PKTS = (BEATS > 64) ? 3 : 50;
 
-    // Back-to-back 64-byte packets (16 x 32-bit beats), GAP_CYCLES idle cycles
-    // after each one, while the local session is active.
-    reg [3:0] beat_a=0,beat_b=0;
+    // Back-to-back packets of BEATS 32-bit beats, GAP_CYCLES idle cycles after
+    // each one, while the local session is active.
+    reg [10:0] beat_a=0,beat_b=0;
     reg [31:0] data_a=0,data_b=0;
     integer gap_a=0,gap_b=0,tx_pkts_a=0,tx_pkts_b=0,rx_pkts_a=0,rx_pkts_b=0;
     wire gen_v_a=act_a && gap_a==0, gen_v_b=act_b && gap_b==0;
     always @(posedge bond_a)
         if(gap_a>0) gap_a<=gap_a-1;
         else if(gen_v_a && a_txr) begin
-            beat_a<=beat_a+1'b1; data_a<=data_a+1;
-            if(beat_a==15) begin tx_pkts_a=tx_pkts_a+1; gap_a<=GAP_CYCLES; end
+            beat_a<=(beat_a==BEATS-1) ? 0 : beat_a+1'b1; data_a<=data_a+1;
+            if(beat_a==BEATS-1) begin tx_pkts_a=tx_pkts_a+1; gap_a<=GAP_CYCLES; end
         end
     always @(posedge bond_b)
         if(gap_b>0) gap_b<=gap_b-1;
         else if(gen_v_b && b_txr) begin
-            beat_b<=beat_b+1'b1; data_b<=data_b+1;
-            if(beat_b==15) begin tx_pkts_b=tx_pkts_b+1; gap_b<=GAP_CYCLES; end
+            beat_b<=(beat_b==BEATS-1) ? 0 : beat_b+1'b1; data_b<=data_b+1;
+            if(beat_b==BEATS-1) begin tx_pkts_b=tx_pkts_b+1; gap_b<=GAP_CYCLES; end
         end
     always @(posedge bond_a) if(a_rxv && a_rxe) rx_pkts_a=rx_pkts_a+1;
     always @(posedge bond_b) if(b_rxv && b_rxe) rx_pkts_b=rx_pkts_b+1;
@@ -73,7 +81,8 @@ module tb_bonded_gtp_one_side_reset #(parameter integer PHY_RX_FIFO_DEPTH=64,
         .RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2),.PHY_DATA_BYTES_PER_WORD(1),
         .PHY_RX_FIFO_DEPTH(PHY_RX_FIFO_DEPTH),.RX_PHY_STALLABLE(0),
         .LOCAL_PEER_ID(64'd1),.EXPECTED_PEER_ID(64'd2),.SESSION_ID(64'd1),.PROFILE_ID(16'd1),
-        .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.PING_INTERVAL_CYCLES(32'd15000)
+        .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.PING_INTERVAL_CYCLES(32'd15000),
+        .TX_LANE_FIFO_BEATS(TXFIFO),.LANE_POLICY(POLICY)
     ) node_a (
         .bond_clk(bond_a),.bond_rst_n(bond_rst_n_a),.lane0_up(up_a),.lane1_up(up_a),
         .lane0_tx_clk(a_tx0),.lane0_tx_rst_n(tx_rst_n_a),.lane0_phy_tx_valid(a0_txv),.lane0_phy_tx_ready(1'b1),
@@ -85,7 +94,7 @@ module tb_bonded_gtp_one_side_reset #(parameter integer PHY_RX_FIFO_DEPTH=64,
         .lane1_rx_clk(a_rx1),.lane1_rx_rst_n(tx_rst_n_a && rxq_a),.lane1_phy_rx_valid(1'b1),.lane1_phy_rx_ready(unused_a1),
         .lane1_phy_rx_data(r_a1[15:0]),.lane1_phy_rx_ctrl(r_a1[17:16]),
         .tx_valid(gen_v_a),.tx_ready(a_txr),.tx_data(data_a),.tx_keep(4'hf),
-        .tx_sop(beat_a==0),.tx_eop(beat_a==15),
+        .tx_sop(beat_a==0),.tx_eop(beat_a==BEATS-1),
         .rx_valid(a_rxv),.rx_ready(1'b1),.rx_data(a_rxd),.rx_sop(a_rxs),.rx_eop(a_rxe),.rx_packet_sequence(a_seq),
         .session_active(act_a),.control_fault(flt_a),.rx_credit_error(cr_a),
         .tx_packet_error(tpe_a),.rx_packet_error(rpe_a),
@@ -99,7 +108,8 @@ module tb_bonded_gtp_one_side_reset #(parameter integer PHY_RX_FIFO_DEPTH=64,
         .RX_STORE_IMPL(RXIMPL),.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2),.PHY_DATA_BYTES_PER_WORD(1),
         .PHY_RX_FIFO_DEPTH(PHY_RX_FIFO_DEPTH),.RX_PHY_STALLABLE(0),
         .LOCAL_PEER_ID(64'd2),.EXPECTED_PEER_ID(64'd1),.SESSION_ID(64'd1),.PROFILE_ID(16'd1),
-        .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.PING_INTERVAL_CYCLES(32'd15000)
+        .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.PING_INTERVAL_CYCLES(32'd15000),
+        .TX_LANE_FIFO_BEATS(TXFIFO),.LANE_POLICY(POLICY)
     ) node_b (
         .bond_clk(bond_b),.bond_rst_n(bond_rst_n_b),.lane0_up(up_b),.lane1_up(up_b),
         .lane0_tx_clk(b_tx0),.lane0_tx_rst_n(tx_rst_n_b),.lane0_phy_tx_valid(b0_txv),.lane0_phy_tx_ready(1'b1),
@@ -111,7 +121,7 @@ module tb_bonded_gtp_one_side_reset #(parameter integer PHY_RX_FIFO_DEPTH=64,
         .lane1_rx_clk(b_rx1),.lane1_rx_rst_n(tx_rst_n_b && rxq_b),.lane1_phy_rx_valid(1'b1),.lane1_phy_rx_ready(unused_b1),
         .lane1_phy_rx_data(r_b1[15:0]),.lane1_phy_rx_ctrl(r_b1[17:16]),
         .tx_valid(gen_v_b),.tx_ready(b_txr),.tx_data(data_b),.tx_keep(4'hf),
-        .tx_sop(beat_b==0),.tx_eop(beat_b==15),
+        .tx_sop(beat_b==0),.tx_eop(beat_b==BEATS-1),
         .rx_valid(b_rxv),.rx_ready(1'b1),.rx_data(b_rxd),.rx_sop(b_rxs),.rx_eop(b_rxe),.rx_packet_sequence(b_seq),
         .session_active(act_b),.control_fault(flt_b),.rx_credit_error(cr_b),
         .tx_packet_error(tpe_b),.rx_packet_error(rpe_b),
@@ -150,7 +160,7 @@ module tb_bonded_gtp_one_side_reset #(parameter integer PHY_RX_FIFO_DEPTH=64,
     integer pa, pb;
     task check(input [8*24-1:0] what); begin
         pa=rx_pkts_a; pb=rx_pkts_b; #400000; show(what);
-        if(!(act_a && act_b) || flt_a || flt_b || rx_pkts_a<pa+50 || rx_pkts_b<pb+50) begin
+        if(!(act_a && act_b) || flt_a || flt_b || rx_pkts_a<pa+MIN_PKTS || rx_pkts_b<pb+MIN_PKTS) begin
             $display("FAIL: %0s", what); $fatal(1);
         end
     end endtask

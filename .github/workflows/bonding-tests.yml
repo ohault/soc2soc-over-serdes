@@ -243,8 +243,16 @@ jobs:
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_queue.sv \
             rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
-            rtl/bonded_two_lane_tx.sv rtl/tb_bonded_two_lane_tx.sv
+            rtl/bonded_two_lane_tx.sv rtl/bonded_sync_word_fifo.sv rtl/tb_bonded_two_lane_tx.sv
           vvp /tmp/tb_two_lane_tx
+          iverilog -g2012 -Wall -s tb_bonded_two_lane_tx -Ptb_bonded_two_lane_tx.TXFIFO=64 -o /tmp/tb_two_lane_tx_fifo \
+            rtl/bonded_packet_tx.sv rtl/bonded_credit_manager.sv rtl/bonded_async_fifo.sv \
+            rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
+            rtl/bonded_control_frame_tx.sv rtl/bonded_control_queue.sv \
+            rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
+            rtl/bonded_two_lane_tx.sv rtl/bonded_sync_word_fifo.sv rtl/tb_bonded_two_lane_tx.sv
+          vvp /tmp/tb_two_lane_tx_fifo | tee /tmp/tb_two_lane_tx_fifo.log
+          grep -q '^PASS' /tmp/tb_two_lane_tx_fifo.log
 
       - name: Compile and run full-duplex two-endpoint bonded link testbench
         run: |
@@ -253,7 +261,7 @@ jobs:
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_queue.sv \
             rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
-            rtl/bonded_two_lane_tx.sv rtl/bonded_two_lane_cdc.sv \
+            rtl/bonded_two_lane_tx.sv rtl/bonded_sync_word_fifo.sv rtl/bonded_two_lane_cdc.sv \
             rtl/bonded_packet_rx.sv rtl/bonded_wire_rx_demux.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
             rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
@@ -329,7 +337,7 @@ jobs:
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_control_queue.sv rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
-            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv \
+            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv \
             rtl/bonded_session_gate.sv rtl/tb_bonded_two_lane_node.sv
           vvp /tmp/tb_two_lane_node
 
@@ -358,7 +366,7 @@ jobs:
             rtl/bonded_control_queue.sv rtl/bonded_credit_manager.sv rtl/bonded_lane_frame_arbiter.sv \
             rtl/bonded_lane_phy_word_bridge.sv rtl/bonded_lane_tx_mux.sv rtl/bonded_packet_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_phy_8b10b_word_adapter.sv rtl/bonded_phy_word_to_byte.sv \
-            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_two_lane_cdc.sv \
+            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv rtl/bonded_two_lane_cdc.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv rtl/bonded_two_lane_phy_word_node.sv \
             rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
             rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
@@ -431,6 +439,56 @@ jobs:
           s2run wmixed -Ptb_bonded_tx_pacing.RXW=32 -Ptb_bonded_tx_pacing.MIXED=1 -Ptb_bonded_tx_pacing.RUN_US=600 \
             -Ptb_bonded_tx_pacing.MIN_MBPS=85.0 -Ptb_bonded_tx_pacing.MAX_MBPS=185.0
 
+      - name: Compile and run the stage 4 TX lane FIFO and lane choice regression
+        run: |
+          F="rtl/bonded_async_fifo.sv rtl/bonded_byte_to_phy_word.sv \
+            rtl/bonded_control_frame_rx.sv rtl/bonded_control_frame_tx.sv rtl/bonded_control_manager.sv \
+            rtl/bonded_control_queue.sv rtl/bonded_credit_manager.sv rtl/bonded_lane_frame_arbiter.sv \
+            rtl/bonded_lane_phy_word_bridge.sv rtl/bonded_lane_tx_mux.sv rtl/bonded_packet_rx.sv \
+            rtl/bonded_packet_tx.sv rtl/bonded_phy_8b10b_word_adapter.sv rtl/bonded_phy_word_to_byte.sv \
+            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv rtl/bonded_two_lane_cdc.sv \
+            rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv rtl/bonded_two_lane_phy_word_node.sv \
+            rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
+            rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
+            rtl/bonded_two_lane_rx.sv rtl/bonded_two_lane_tx.sv rtl/bonded_wire_rx_demux.sv \
+            rtl/bonded_wire_rx_framer.sv rtl/bonded_wire_rx_lane.sv rtl/bonded_wire_tx_lane.sv \
+            rtl/tb_bonded_tx_pacing.sv"
+          # Stage 4 (Acorn default): the stage 3 configuration plus a 4 KB TX
+          # FIFO per lane in the lane clock (TX_LANE_FIFO_BEATS=1024), so the
+          # next packet goes to the other lane while one is sent, and the
+          # byte-deficit lane choice (LANE_POLICY=1).
+          S4="-Ptb_bonded_tx_pacing.NUM=0 -Ptb_bonded_tx_pacing.RXIMPL=1 -Ptb_bonded_tx_pacing.WIN=8 \
+            -Ptb_bonded_tx_pacing.PKTS=32 -Ptb_bonded_tx_pacing.STORE=16384 -Ptb_bonded_tx_pacing.CBYTES=65408 \
+            -Ptb_bonded_tx_pacing.QDEPTH=64 -Ptb_bonded_tx_pacing.CUP=16 -Ptb_bonded_tx_pacing.CUPB=8192 \
+            -Ptb_bonded_tx_pacing.ELASTIC=16384 -Ptb_bonded_tx_pacing.PROF_A=2 -Ptb_bonded_tx_pacing.PROF_B=2 \
+            -Ptb_bonded_tx_pacing.RXW=32 -Ptb_bonded_tx_pacing.TXFIFO=1024"
+          s4run() {
+            tag=$1; shift
+            iverilog -g2012 -Wall -s tb_bonded_tx_pacing $S4 "$@" -o /tmp/tb_tx_pacing_s4_$tag $F
+            vvp -n /tmp/tb_tx_pacing_s4_$tag | tee /tmp/tb_tx_pacing_s4_$tag.log
+            grep -q '^PASS' /tmp/tb_tx_pacing_s4_$tag.log
+            if grep -q '^ERROR' /tmp/tb_tx_pacing_s4_$tag.log; then exit 1; fi
+          }
+          P=-Ptb_bonded_tx_pacing
+          s4run 4k $P.POLICY=1 $P.BEATS=1024 $P.RUN_US=400 $P.MIN_MBPS=185.0 $P.MAX_MBPS=195.0
+          s4run mixed $P.POLICY=1 $P.MIXED=1 $P.RUN_US=600 $P.MIN_MBPS=165.0 $P.MAX_MBPS=190.0
+          s4run 64 $P.POLICY=1 $P.BEATS=16 $P.MIN_MBPS=115.0 $P.MAX_MBPS=125.0
+          s4run 256 $P.POLICY=1 $P.BEATS=64 $P.MIN_MBPS=170.0 $P.MAX_MBPS=185.0
+          # Alternating 4 KB and 4-byte packets: about one lane's rate with
+          # strict alternation, about two with the byte-deficit choice.
+          s4run alt0 $P.POLICY=0 $P.MIXED=2 $P.RUN_US=600 $P.MIN_MBPS=90.0 $P.MAX_MBPS=100.0
+          s4run alt1 $P.POLICY=1 $P.MIXED=2 $P.RUN_US=600 $P.MIN_MBPS=155.0 $P.MAX_MBPS=175.0
+          # Application stopped for 1 ms with 4 KB packets in flight; the
+          # measurement then includes the drain of the stored backlog.
+          s4run stop $P.POLICY=1 $P.BEATS=1024 $P.STOP_US=1000 $P.RUN_US=1000 $P.MIN_MBPS=185.0 $P.MAX_MBPS=235.0
+
+      - name: Compile and run single-clock word FIFO regression
+        run: |
+          iverilog -g2012 -Wall -s tb_bonded_sync_word_fifo -o /tmp/tb_sync_word_fifo \
+            rtl/bonded_sync_word_fifo.sv rtl/tb_bonded_sync_word_fifo.sv
+          vvp -n /tmp/tb_sync_word_fifo | tee /tmp/tb_sync_word_fifo.log
+          grep -q '^PASS' /tmp/tb_sync_word_fifo.log
+
       - name: Compile and run dual-clock packet ring regression
         run: |
           iverilog -g2012 -Wall -s tb_bonded_packet_ring -o /tmp/tb_packet_ring \
@@ -478,7 +536,7 @@ jobs:
             rtl/bonded_control_queue.sv rtl/bonded_credit_manager.sv rtl/bonded_lane_frame_arbiter.sv \
             rtl/bonded_lane_phy_word_bridge.sv rtl/bonded_lane_tx_mux.sv rtl/bonded_packet_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_phy_8b10b_word_adapter.sv rtl/bonded_phy_word_to_byte.sv \
-            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_two_lane_cdc.sv \
+            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv rtl/bonded_two_lane_cdc.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv rtl/bonded_two_lane_phy_word_node.sv \
             rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
             rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
@@ -497,12 +555,17 @@ jobs:
           run_ring tb_bonded_two_lane_rx_control ""
           run_ring tb_bonded_lane_map_race ""
           run_ring tb_bonded_two_lane_endpoint ""
+          run_ring tb_bonded_two_lane_endpoint _fifo_deficit -Ptb_bonded_two_lane_endpoint.TXFIFO=32 \
+            -Ptb_bonded_two_lane_endpoint.POLICY=1
           run_ring tb_bonded_two_lane_node ""
           run_ring tb_bonded_two_lane_phy_word_node ""
           run_ring tb_bonded_two_lane_phy_word_node _2 -Ptb_bonded_two_lane_phy_word_node.SYMBOLS_PER_WORD=2
           run_ring tb_bonded_two_lane_phy_word_node _8 -Ptb_bonded_two_lane_phy_word_node.SYMBOLS_PER_WORD=8
           run_ring tb_bonded_gtp_channel_pair ""
           run_ring tb_bonded_gtp_one_side_reset ""
+          run_ring tb_bonded_gtp_one_side_reset _4k_fifo_deficit -Ptb_bonded_gtp_one_side_reset.BEATS=1024 \
+            -Ptb_bonded_gtp_one_side_reset.GAP_CYCLES=0 -Ptb_bonded_gtp_one_side_reset.TXFIFO=1024 \
+            -Ptb_bonded_gtp_one_side_reset.POLICY=1
           run_ring tb_bonded_gtp_lost_ready ""
           run_ring tb_bonded_duplicate_remote_lane_id ""
           run_ring tb_bonded_asymmetric_lane_loss ""
@@ -514,7 +577,7 @@ jobs:
             rtl/bonded_control_queue.sv rtl/bonded_credit_manager.sv rtl/bonded_lane_frame_arbiter.sv \
             rtl/bonded_lane_phy_word_bridge.sv rtl/bonded_lane_tx_mux.sv rtl/bonded_packet_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_phy_8b10b_word_adapter.sv rtl/bonded_phy_word_to_byte.sv \
-            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_two_lane_cdc.sv \
+            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv rtl/bonded_two_lane_cdc.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv rtl/bonded_two_lane_phy_word_node.sv \
             rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
             rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
@@ -558,7 +621,7 @@ jobs:
             rtl/bonded_control_queue.sv rtl/bonded_credit_manager.sv rtl/bonded_lane_frame_arbiter.sv \
             rtl/bonded_lane_phy_word_bridge.sv rtl/bonded_lane_tx_mux.sv rtl/bonded_packet_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_phy_8b10b_word_adapter.sv rtl/bonded_phy_word_to_byte.sv \
-            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_two_lane_cdc.sv \
+            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv rtl/bonded_two_lane_cdc.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv rtl/bonded_two_lane_phy_word_node.sv \
             rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
             rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
@@ -589,7 +652,7 @@ jobs:
             rtl/bonded_control_queue.sv rtl/bonded_credit_manager.sv rtl/bonded_lane_frame_arbiter.sv \
             rtl/bonded_lane_phy_word_bridge.sv rtl/bonded_lane_tx_mux.sv rtl/bonded_packet_rx.sv \
             rtl/bonded_packet_tx.sv rtl/bonded_phy_8b10b_word_adapter.sv rtl/bonded_phy_word_to_byte.sv \
-            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_two_lane_cdc.sv \
+            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv rtl/bonded_two_lane_cdc.sv \
             rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv rtl/bonded_two_lane_phy_word_node.sv \
             rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv rtl/bonded_rx_payload_packer.sv \
             rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv rtl/bonded_word_to_byte_out.sv \
@@ -717,7 +780,7 @@ jobs:
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_control_queue.sv rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
-            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv \
+            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv \
             rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv rtl/bonded_session_gate.sv \
             rtl/bonded_byte_to_phy_word.sv rtl/bonded_phy_8b10b_word_adapter.sv \
             rtl/bonded_phy_word_to_byte.sv rtl/bonded_lane_phy_word_bridge.sv \
@@ -735,7 +798,7 @@ jobs:
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_control_queue.sv rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
-            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv \
+            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv \
             rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv rtl/bonded_session_gate.sv \
             rtl/bonded_byte_to_phy_word.sv rtl/bonded_phy_8b10b_word_adapter.sv \
             rtl/bonded_phy_word_to_byte.sv rtl/bonded_lane_phy_word_bridge.sv \
@@ -753,7 +816,7 @@ jobs:
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_control_queue.sv rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
-            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv \
+            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv \
             rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv rtl/bonded_session_gate.sv \
             rtl/bonded_byte_to_phy_word.sv rtl/bonded_phy_8b10b_word_adapter.sv \
             rtl/bonded_phy_word_to_byte.sv rtl/bonded_lane_phy_word_bridge.sv \
@@ -771,7 +834,7 @@ jobs:
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_control_queue.sv rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
-            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv \
+            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv \
             rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv rtl/bonded_session_gate.sv \
             rtl/bonded_byte_to_phy_word.sv rtl/bonded_phy_8b10b_word_adapter.sv \
             rtl/bonded_phy_word_to_byte.sv rtl/bonded_lane_phy_word_bridge.sv \
@@ -791,7 +854,7 @@ jobs:
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_control_queue.sv rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
-            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv \
+            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv \
             rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv rtl/bonded_session_gate.sv \
             rtl/bonded_byte_to_phy_word.sv rtl/bonded_phy_8b10b_word_adapter.sv \
             rtl/bonded_phy_word_to_byte.sv rtl/bonded_lane_phy_word_bridge.sv \
@@ -811,7 +874,7 @@ jobs:
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_control_queue.sv rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
-            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv \
+            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv \
             rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv rtl/bonded_session_gate.sv \
             rtl/bonded_byte_to_phy_word.sv rtl/bonded_phy_8b10b_word_adapter.sv \
             rtl/bonded_phy_word_to_byte.sv rtl/bonded_lane_phy_word_bridge.sv \
@@ -852,7 +915,7 @@ jobs:
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_control_queue.sv rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
-            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv \
+            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv \
             rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv rtl/bonded_session_gate.sv \
             rtl/bonded_byte_to_phy_word.sv rtl/bonded_phy_8b10b_word_adapter.sv \
             rtl/bonded_phy_word_to_byte.sv rtl/bonded_lane_phy_word_bridge.sv \
@@ -881,7 +944,7 @@ jobs:
             rtl/bonded_wire_tx_lane.sv rtl/bonded_wire_rx_lane.sv \
             rtl/bonded_control_frame_tx.sv rtl/bonded_control_frame_rx.sv \
             rtl/bonded_control_queue.sv rtl/bonded_lane_frame_arbiter.sv rtl/bonded_lane_tx_mux.sv \
-            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv \
+            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv \
             rtl/bonded_two_lane_cdc.sv rtl/bonded_packet_rx.sv rtl/bonded_session_gate.sv \
             rtl/bonded_byte_to_phy_word.sv rtl/bonded_phy_8b10b_word_adapter.sv \
             rtl/bonded_phy_word_to_byte.sv rtl/bonded_lane_phy_word_bridge.sv \

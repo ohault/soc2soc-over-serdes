@@ -33,6 +33,10 @@ module bonded_two_lane_phy_word_node #(
     parameter integer TX_RATE_DEN=1,
     parameter integer TX_RATE_BURST_BYTES=64,
     parameter integer TX_RATE_PACKET_OVERHEAD_BYTES=0,
+    // TX lane-clock packet FIFO (beats, 0 = none) and lane choice (see bonded_two_lane_tx).
+    parameter integer TX_LANE_FIFO_BEATS=0,
+    parameter integer LANE_POLICY=0,
+    parameter integer LANE_POLICY_OVERHEAD_BYTES=32,
     // RX payload store (see bonded_two_lane_rx) and whether its errors end
     // the session (see bonded_two_lane_node).
     parameter integer RX_STORE_IMPL=0,
@@ -121,6 +125,7 @@ module bonded_two_lane_phy_word_node #(
         .TX_RATE_NUM(TX_RATE_NUM),.TX_RATE_DEN(TX_RATE_DEN),
         .TX_RATE_BURST_BYTES(TX_RATE_BURST_BYTES),
         .TX_RATE_PACKET_OVERHEAD_BYTES(TX_RATE_PACKET_OVERHEAD_BYTES),
+        .TX_LANE_FIFO_BEATS(TX_LANE_FIFO_BEATS),.LANE_POLICY(LANE_POLICY),.LANE_POLICY_OVERHEAD_BYTES(LANE_POLICY_OVERHEAD_BYTES),
         .RX_STORE_IMPL(RX_STORE_IMPL),.APP_RX_WIDTH(APP_RX_WIDTH),.RX_STORE_WORDS(RX_STORE_WORDS),
         .RX_CREDIT_PACKETS(RX_CREDIT_PACKETS),.RX_CREDIT_BYTES(RX_CREDIT_BYTES),
         .RX_DESC_QUEUE_DEPTH(RX_DESC_QUEUE_DEPTH),
