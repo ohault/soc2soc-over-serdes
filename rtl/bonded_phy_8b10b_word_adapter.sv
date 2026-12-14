@@ -12,6 +12,10 @@ module bonded_phy_8b10b_word_adapter #(
 ) (
     input wire tx_clk,
     input wire tx_rst,
+    // Clears tx_error (and keeps it clear); the PHY TX side is reset only by
+    // the physical lane reset, so the lane bridge holds this while the
+    // session is down instead.
+    input wire tx_error_clear,
     input wire rx_clk,
     input wire rx_rst,
 
@@ -146,7 +150,7 @@ module bonded_phy_8b10b_word_adapter #(
     // wrapper supplies its native TX user clock and recovered RX user clock;
     // no READY/VALID signal is allowed to cross between these domains.
     always @(posedge tx_clk) begin
-        if(tx_rst)
+        if(tx_rst || tx_error_clear)
             tx_error<=1'b0;
         else if(tx_keep_bad)
             tx_error<=1'b1;

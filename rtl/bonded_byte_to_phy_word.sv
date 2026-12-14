@@ -9,6 +9,10 @@ module bonded_byte_to_phy_word #(
 ) (
     input wire clk,
     input wire rst,
+    // Clears packet_error (and keeps it clear) without touching the framing
+    // state: the lane bridge holds it while the session is down, so that an
+    // error raised then cannot survive into the next session.
+    input wire error_clear,
     input wire byte_valid,
     output wire byte_ready,
     input wire [7:0] byte_data,
@@ -91,6 +95,7 @@ module bonded_byte_to_phy_word #(
                     end
                 end
             end
+            if(error_clear) packet_error<=0;
         end
     end
 endmodule

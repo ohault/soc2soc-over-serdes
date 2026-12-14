@@ -795,6 +795,19 @@ jobs:
             rtl/tb_bonded_lane_phy_session_flush.sv
           vvp /tmp/tb_phy_session_flush
 
+      - name: Compile and run PHY TX error session-boundary regression
+        run: |
+          # A TX packer or symbol error raised while the session is down must
+          # not set the bridge's tx_error in the next session (on hardware it
+          # looped the session until a SoC reset); one raised during a session
+          # must still set it until the session drops.
+          iverilog -g2012 -Wall -s tb_bonded_lane_tx_error_session -o /tmp/tb_lane_tx_error_session \
+            rtl/bonded_byte_to_phy_word.sv rtl/bonded_phy_8b10b_word_adapter.sv \
+            rtl/bonded_phy_word_to_byte.sv rtl/bonded_lane_phy_word_bridge.sv \
+            rtl/tb_bonded_lane_tx_error_session.sv
+          vvp -n /tmp/tb_lane_tx_error_session | tee /tmp/tb_lane_tx_error_session.log
+          grep -q '^PASS' /tmp/tb_lane_tx_error_session.log
+
       - name: Compile and run duplicate remote lane-ID rejection regression
         run: |
           iverilog -g2012 -Wall -s tb_bonded_duplicate_remote_lane_id -o /tmp/tb_duplicate_lane_id \

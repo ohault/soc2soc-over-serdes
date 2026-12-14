@@ -7,11 +7,11 @@ module tb_bonded_byte_to_phy_word_rate;
     reg v4=0,s4=0,e4=0;reg [7:0] d4=0;wire r4,wv4,ws4;wire [31:0] wd4;wire [3:0] wk4;wire err4;
 
     bonded_byte_to_phy_word #(.SYMBOLS_PER_WORD(2),.DATA_BYTES_PER_WORD(1)) dut2(
-        .clk(clk),.rst(rst),.byte_valid(v2),.byte_ready(r2),.byte_data(d2),
+        .clk(clk),.rst(rst),.error_clear(1'b0),.byte_valid(v2),.byte_ready(r2),.byte_data(d2),
         .byte_sop(s2),.byte_eop(e2),.word_valid(wv2),.word_ready(1'b1),
         .word_data(wd2),.word_keep(wk2),.word_sop(ws2),.packet_error(err2));
     bonded_byte_to_phy_word #(.SYMBOLS_PER_WORD(4),.DATA_BYTES_PER_WORD(1)) dut4(
-        .clk(clk),.rst(rst),.byte_valid(v4),.byte_ready(r4),.byte_data(d4),
+        .clk(clk),.rst(rst),.error_clear(1'b0),.byte_valid(v4),.byte_ready(r4),.byte_data(d4),
         .byte_sop(s4),.byte_eop(e4),.word_valid(wv4),.word_ready(1'b1),
         .word_data(wd4),.word_keep(wk4),.word_sop(ws4),.packet_error(err4));
 

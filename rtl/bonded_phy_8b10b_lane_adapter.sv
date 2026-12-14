@@ -43,7 +43,7 @@ module bonded_phy_8b10b_lane_adapter #(
     wire rx_overflow,rx_phy_symbol_error,rx_unpacker_error;
 
     bonded_byte_to_phy_word #(.SYMBOLS_PER_WORD(SYMBOLS_PER_WORD)) tx_packer (
-        .clk(tx_clk),.rst(tx_rst),
+        .clk(tx_clk),.rst(tx_rst),.error_clear(1'b0),
         .byte_valid(tx_byte_valid),.byte_ready(tx_byte_ready),
         .byte_data(tx_byte_data),.byte_sop(tx_byte_sop),.byte_eop(tx_byte_eop),
         .word_valid(tx_word_valid),.word_ready(tx_word_ready),
@@ -56,7 +56,7 @@ module bonded_phy_8b10b_lane_adapter #(
         .RX_FIFO_DEPTH(RX_FIFO_DEPTH),
         .RX_PHY_STALLABLE(RX_PHY_STALLABLE)
     ) symbol_adapter (
-        .tx_clk(tx_clk),.tx_rst(tx_rst),.rx_clk(rx_clk),.rx_rst(rx_rst),
+        .tx_clk(tx_clk),.tx_rst(tx_rst),.tx_error_clear(1'b0),.rx_clk(rx_clk),.rx_rst(rx_rst),
         .tx_valid(tx_word_valid),.tx_ready(tx_word_ready),
         .tx_data(tx_word_data),.tx_keep(tx_word_keep),.tx_sop(tx_word_sop),
         .tx_phy_valid(tx_phy_valid),.tx_phy_ready(tx_phy_ready),

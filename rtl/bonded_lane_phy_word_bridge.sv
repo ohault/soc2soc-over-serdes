@@ -84,7 +84,7 @@ module bonded_lane_phy_word_bridge #(
 
     bonded_byte_to_phy_word #(.SYMBOLS_PER_WORD(SYMBOLS_PER_WORD),
         .DATA_BYTES_PER_WORD(DATA_BYTES_PER_WORD)) tx_packer (
-        .clk(tx_clk),.rst(tx_packer_rst),
+        .clk(tx_clk),.rst(tx_packer_rst),.error_clear(!tx_active_sync[1]),
         .byte_valid(tx_byte_valid),.byte_ready(tx_byte_ready),
         .byte_data(tx_byte_data),.byte_sop(tx_byte_sop),.byte_eop(tx_byte_eop),
         .word_valid(tx_word_valid),.word_ready(tx_word_ready),
@@ -99,7 +99,7 @@ module bonded_lane_phy_word_bridge #(
         .RX_FIFO_DEPTH(RX_FIFO_DEPTH),
         .RX_PHY_STALLABLE(RX_PHY_STALLABLE)
     ) symbol_adapter (
-        .tx_clk(tx_clk),.tx_rst(!tx_rst_n),
+        .tx_clk(tx_clk),.tx_rst(!tx_rst_n),.tx_error_clear(!tx_active_sync[1]),
         .rx_clk(rx_clk),.rx_rst(rx_adapter_rst),
         .tx_valid(tx_word_valid),.tx_ready(tx_word_ready),
         .tx_data(tx_word_data),.tx_keep(tx_word_keep),.tx_sop(tx_word_sop),
