@@ -2,7 +2,9 @@
 `timescale 1ns/1ps
 module tb_bonded_asymmetric_lane_loss #(parameter integer RXIMPL=0,
     // RX lane front end of the nodes (RX_LANE_IMPL; 1 needs RXIMPL=1).
-    parameter integer RXLANE=0);
+    parameter integer RXLANE=0,
+    // Lane DATA encoders without the dead cycle per beat (TX_LANE_PREFETCH).
+    parameter integer PREFETCH=0);
     // The word parser front end needs 2-symbol PHY words.
     localparam integer SPW=RXLANE ? 2 : 4;
     reg bond_a=0,bond_b=0;
@@ -55,7 +57,7 @@ module tb_bonded_asymmetric_lane_loss #(parameter integer RXIMPL=0,
     wire unused_tx_packet_a,unused_tx_packet_b,unused_rx_packet_a,unused_rx_packet_b;
 
     bonded_two_lane_phy_word_node #(
-        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.SYMBOLS_PER_WORD(SPW),.LANE0_ID(0),.LANE1_ID(1),
+        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.TX_LANE_PREFETCH(PREFETCH),.SYMBOLS_PER_WORD(SPW),.LANE0_ID(0),.LANE1_ID(1),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd1),
         .EXPECTED_PEER_ID(64'd2),.MAX_PACKET_BYTES(64),.MAX_PAYLOAD(16'd64),
         .PING_INTERVAL_CYCLES(32'd200),.PONG_TIMEOUT_CYCLES(32'd1500)
@@ -87,7 +89,7 @@ module tb_bonded_asymmetric_lane_loss #(parameter integer RXIMPL=0,
     );
 
     bonded_two_lane_phy_word_node #(
-        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.SYMBOLS_PER_WORD(SPW),.LANE0_ID(0),.LANE1_ID(1),
+        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.TX_LANE_PREFETCH(PREFETCH),.SYMBOLS_PER_WORD(SPW),.LANE0_ID(0),.LANE1_ID(1),
         .SESSION_ID(64'h123456789abcdef0),.LOCAL_PEER_ID(64'd2),
         .EXPECTED_PEER_ID(64'd1),.MAX_PACKET_BYTES(64),.MAX_PAYLOAD(16'd64),
         .PING_INTERVAL_CYCLES(32'd200),.PONG_TIMEOUT_CYCLES(32'd1500)

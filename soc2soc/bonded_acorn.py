@@ -210,6 +210,7 @@ class AcornBondedSerdes(LiteXModule):
         tx_lane_fifo_beats=0,
         lane_policy=0,
         rx_lane_impl=0,
+        tx_lane_prefetch=0,
     ):
         # tx_rate: (num, den) DATA pacing in payload bytes per sys cycle, or
         # None. The peer stores received payload at most one byte per cycle
@@ -246,6 +247,10 @@ class AcornBondedSerdes(LiteXModule):
         # decoders). 1: one stall-free parser per lane, fed with the PHY words
         # and started by the K28.5 frame-start word; rx_elastic_depth is then
         # unused (see rtl/bonded_lane_rx_parser.sv).
+        # tx_lane_prefetch: 1 = the lane DATA encoders send payload one byte per
+        # cycle, with no dead cycle per 32-bit beat (see
+        # rtl/bonded_wire_tx_lane.sv). The peer must receive with
+        # rx_lane_impl=1, which never stalls; use a PROFILE_ID that says so.
         # rx_fatal_store_errors: rx_packet_error and rx_credit_error end the
         # session (see rtl/bonded_two_lane_node.sv) instead of only being
         # reported.
@@ -265,6 +270,8 @@ class AcornBondedSerdes(LiteXModule):
             raise ValueError("lane_policy must be 0, or 1 with rx_store_impl=1")
         if rx_lane_impl not in (0, 1) or (rx_lane_impl == 1 and rx_store_impl != 1):
             raise ValueError("rx_lane_impl must be 0, or 1 with rx_store_impl=1")
+        if tx_lane_prefetch not in (0, 1) or (tx_lane_prefetch == 1 and rx_lane_impl != 1):
+            raise ValueError("tx_lane_prefetch must be 0, or 1 with rx_lane_impl=1 (a stall-free receiver on both peers)")
         self.sink = stream.Endpoint([
             ("data", 32), ("keep", 4), ("sop", 1), ("eop", 1),
         ])
@@ -451,6 +458,7 @@ class AcornBondedSerdes(LiteXModule):
             p_TX_LANE_FIFO_BEATS=tx_lane_fifo_beats,
             p_LANE_POLICY=lane_policy,
             p_RX_LANE_IMPL=rx_lane_impl,
+            p_TX_LANE_PREFETCH=tx_lane_prefetch,
             p_LOCAL_PEER_ID=peer_id,
             p_EXPECTED_PEER_ID=expected_peer_id,
             p_SESSION_ID=session_id,

@@ -162,6 +162,8 @@ module tb_bonded_lane_error_recovery #(
     parameter integer RXIMPL=0,
     // RX lane front end of the nodes (RX_LANE_IMPL; 1 needs RXIMPL=1).
     parameter integer RXLANE=0,
+    // Lane DATA encoders without the dead cycle per beat (TX_LANE_PREFETCH).
+    parameter integer PREFETCH=0,
     // Bit 0: inject into A (lower ID); bit 1: into B (higher ID).
     parameter integer TARGETS=3,
     // Bit k: inject error kind k.
@@ -230,7 +232,7 @@ module tb_bonded_lane_error_recovery #(
 
 `define RECOVERY_NODE(N,PEER,EXP,BCLK,BRST,TXRST,TX0,TX1,RX0,RX1,RXQ,UP,R0,R1,ACT,FLT,CR,TPE,RPE,PTX,PRX,TFE,RFE,DBG,RXV,RXD,RXS,RXE,SEQ,TXR,T0V,T0D,T0C,T1V,T1D,T1C,RR0,RR1,GD,GS,GE,SEND,RXRDY) \
     bonded_two_lane_phy_word_node #(.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2), \
-        .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(64),.RX_PHY_STALLABLE(0),.RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE), \
+        .PHY_DATA_BYTES_PER_WORD(1),.PHY_RX_FIFO_DEPTH(64),.RX_PHY_STALLABLE(0),.RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.TX_LANE_PREFETCH(PREFETCH), \
         .LOCAL_PEER_ID(PEER),.EXPECTED_PEER_ID(EXP),.SESSION_ID(64'd1),.PROFILE_ID(16'd1), \
         .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.REORDER_WINDOW(8),.RX_ELASTIC_DEPTH(16384), \
         .PING_INTERVAL_CYCLES(PING_CYCLES),.PONG_TIMEOUT_CYCLES(PONG_CYCLES), \
@@ -408,7 +410,10 @@ module tb_bonded_lane_error_recovery #(
             show("no session drop"); $fatal(1,"FAIL: the error did not end the session of %0s", target ? "B" : "A");
         end
         if(kind==3) begin
-            // Its session is down: corrupt the next frame it receives.
+            // Its session is down: corrupt the next frame it receives. The
+            // injector clears done on its clock while disarmed; wait for it,
+            // or the done of the first error would end the wait below at once.
+            k=0; while((inj_done & (4'd1<<(2*target+LANE)))!=0 && k<1000) begin #10; k=k+1; end
             inj_kind=2'd3; inj_arm=4'd1<<(2*target+LANE);
             k=0; while((inj_done & inj_arm)==0 && (target ? !act_b : !act_a) && k<RECOVER_US*10) begin #100; k=k+1; end
             if((inj_done & inj_arm)==0) begin

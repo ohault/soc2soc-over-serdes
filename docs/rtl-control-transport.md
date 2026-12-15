@@ -79,6 +79,13 @@ The checks are those of `bonded_wire_rx_lane_store` and
 corrupted header or a truncated frame is a framing error of the lane rather
 than a framer or DATA decoder error.
 
+On the transmit side, `TX_LANE_PREFETCH=1` gives each lane DATA encoder
+(`bonded_wire_tx_lane`, `PREFETCH=1`) a shadow beat register that takes the
+next 32-bit beat of the frame while the current one is sent, so payload
+leaves one byte per cycle instead of four bytes per five cycles. The frame
+bytes are unchanged; only the idle cycles go, so the peer must receive with
+the stall-free parsers (`RX_LANE_IMPL=1`). On the Acorn this is PROFILE_ID 3.
+
 The full-duplex endpoint exposes a CONTROL transmit ready/valid interface
 (`ctrl_tx_valid/ready/body/body_length`) and a CONTROL receive ready/valid
 interface (`ctrl_rx_valid/ready/body/body_length/lane`). TX broadcasts each

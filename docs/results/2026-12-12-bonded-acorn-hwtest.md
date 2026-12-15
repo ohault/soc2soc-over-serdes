@@ -353,3 +353,26 @@ byte per PHY word (stage 7). A truncated frame or a corrupted header is now repo
 the lane (`ctrl_demux` in the debug sources), which the peer of a reset SoC sees on some resets. After one
 image load, board A had one session drop with symbol errors on lane 1 (the peer's reload); the soak ran
 clean after a reset of both SoCs.
+
+
+#### Lane encoder without the dead cycle per beat (stage 6, 2026-12-15)
+
+The lane DATA encoder took each 32-bit beat only after sending the last byte of the previous one, so
+payload left at four bytes per five lane cycles. A shadow beat register (`TX_LANE_PREFETCH=1`,
+`PREFETCH=1` of `bonded_wire_tx_lane`) takes the next beat of the frame while the current one is sent; its
+in_ready is still a function of registered state. The frame bytes are unchanged, only the idle cycles go, so
+the sender relies on the stage 5 parsers: the Acorn build uses PROFILE_ID 3, and a stage 2 to 5 peer
+refuses the session. Images: WNS +0.14 to +0.49 ns, lane TX clocks +0.61 to +0.81 ns.
+
+| Run (back-to-back traffic, unpaced) | Per direction | Stage 5 | Errors |
+|-------------------------------------|---------------|---------|--------|
+| 4096 bytes, 300 s | **245.7 MB/s** (60.0 k pkt/s, 18.0 M packets each way) | 197.3 | none |
+| 256 bytes, 300 s | **217.6 MB/s** (850 k pkt/s, 255 M packets each way) | 178.9 | none |
+| Mixed 4 B..4 KB, 300 s | **216.0 MB/s** (283 k pkt/s, 85 M packets each way) | 191.6 | none |
+| 64 bytes, 300 s | **156.6 MB/s** (2.45 M pkt/s, 734 M packets each way) | 136.5 | none |
+| One-sided resets (mixed images) | **200/200 recovered** | 200/200 | none |
+
+Simulation: 4 KB 245.8, 256 bytes 217.6, 64 bytes 156.5, mixed 203.1, alternating 4 KB and 4-byte
+packets 198.2 MB/s. 4 KB packets now pass the 227 MB/s of the single-lane stream port. Each lane still
+carries one byte per 16-bit PHY word (125 MB/s of frame bytes per lane), the next limit (stage 7: two
+bytes per word).

@@ -5,7 +5,9 @@ module bonded_lane_tx_mux #(
     parameter integer DATA_WIDTH = 32,
     parameter integer KEEP_WIDTH = DATA_WIDTH/8,
     parameter integer LANE_ID = 0,
-    parameter integer CONTROL_QUEUE_DEPTH = 4
+    parameter integer CONTROL_QUEUE_DEPTH = 4,
+    // DATA encoder sends payload one byte per cycle (see bonded_wire_tx_lane).
+    parameter integer DATA_PREFETCH = 0
 ) (
     input wire clk,
     input wire rst,
@@ -78,7 +80,7 @@ module bonded_lane_tx_mux #(
     );
 
     bonded_wire_tx_lane #(
-        .DATA_WIDTH(DATA_WIDTH), .KEEP_WIDTH(KEEP_WIDTH), .LANE_ID(LANE_ID)
+        .DATA_WIDTH(DATA_WIDTH), .KEEP_WIDTH(KEEP_WIDTH), .LANE_ID(LANE_ID), .PREFETCH(DATA_PREFETCH)
     ) data_encoder (
         .clk(clk), .rst(rst || data_rst), .session_id(session_id),
         .frame_start_enable(data_start_enable),

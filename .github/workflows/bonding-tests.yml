@@ -535,6 +535,61 @@ jobs:
           s5run mixed $P.MIXED=1 $P.RUN_US=600 $P.MIN_MBPS=165.0 $P.MAX_MBPS=190.0
           s5run stop $P.BEATS=1024 $P.STOP_US=1000 $P.RUN_US=1000 $P.MIN_MBPS=185.0 $P.MAX_MBPS=235.0
 
+      - name: Compile and run the stage 6 lane encoder prefetch regression
+        run: |
+          # The encoder with PREFETCH=1 against PREFETCH=0: same frame bytes
+          # with random stalls on both sides, and without stalls no dead cycle
+          # inside a frame (a frame of L bytes in L + 32 cycles).
+          trun() {
+            tag=$1; shift
+            iverilog -g2012 -Wall -s tb_bonded_wire_tx_lane_prefetch "$@" -o /tmp/tb_wire_tx_lane_prefetch_$tag \
+              rtl/bonded_wire_tx_lane.sv rtl/tb_bonded_wire_tx_lane_prefetch.sv
+            vvp -n /tmp/tb_wire_tx_lane_prefetch_$tag | tee /tmp/tb_wire_tx_lane_prefetch_$tag.log
+            grep -q '^PASS' /tmp/tb_wire_tx_lane_prefetch_$tag.log
+            if grep -q '^ERROR' /tmp/tb_wire_tx_lane_prefetch_$tag.log; then exit 1; fi
+          }
+          P=-Ptb_bonded_wire_tx_lane_prefetch
+          trun stall $P.STALL=1 $P.PACKETS=200
+          trun rate $P.STALL=0 $P.PACKETS=200
+          trun small $P.STALL=1 $P.SEED=4 $P.MAXLEN=64 $P.PACKETS=2000
+          # Stage 6 (Acorn default): the stage 5 configuration with the lane
+          # encoders sending payload one byte per cycle (TX_LANE_PREFETCH=1).
+          F="rtl/bonded_async_fifo.sv rtl/bonded_byte_to_phy_word.sv \
+            rtl/bonded_control_frame_rx.sv rtl/bonded_control_frame_tx.sv rtl/bonded_control_manager.sv \
+            rtl/bonded_control_queue.sv rtl/bonded_credit_manager.sv rtl/bonded_lane_frame_arbiter.sv \
+            rtl/bonded_lane_phy_word_bridge.sv rtl/bonded_lane_tx_mux.sv rtl/bonded_packet_rx.sv \
+            rtl/bonded_packet_tx.sv rtl/bonded_phy_8b10b_word_adapter.sv rtl/bonded_phy_word_to_byte.sv \
+            rtl/bonded_session_gate.sv rtl/bonded_sync_byte_fifo.sv rtl/bonded_sync_word_fifo.sv rtl/bonded_lane_rx_parser.sv \
+            rtl/bonded_two_lane_cdc.sv rtl/bonded_two_lane_endpoint.sv rtl/bonded_two_lane_node.sv \
+            rtl/bonded_two_lane_phy_word_node.sv rtl/bonded_dc_ram.sv rtl/bonded_packet_ring.sv \
+            rtl/bonded_rx_payload_packer.sv rtl/bonded_wire_rx_lane_store.sv rtl/bonded_packet_rx_merge.sv \
+            rtl/bonded_word_to_byte_out.sv rtl/bonded_two_lane_rx.sv rtl/bonded_two_lane_tx.sv \
+            rtl/bonded_wire_rx_demux.sv rtl/bonded_wire_rx_framer.sv rtl/bonded_wire_rx_lane.sv \
+            rtl/bonded_wire_tx_lane.sv rtl/tb_bonded_tx_pacing.sv"
+          S6="-Ptb_bonded_tx_pacing.NUM=0 -Ptb_bonded_tx_pacing.RXIMPL=1 -Ptb_bonded_tx_pacing.WIN=8 \
+            -Ptb_bonded_tx_pacing.PKTS=32 -Ptb_bonded_tx_pacing.STORE=16384 -Ptb_bonded_tx_pacing.CBYTES=65408 \
+            -Ptb_bonded_tx_pacing.QDEPTH=64 -Ptb_bonded_tx_pacing.CUP=16 -Ptb_bonded_tx_pacing.CUPB=8192 \
+            -Ptb_bonded_tx_pacing.ELASTIC=16384 -Ptb_bonded_tx_pacing.PROF_A=2 -Ptb_bonded_tx_pacing.PROF_B=2 \
+            -Ptb_bonded_tx_pacing.RXW=32 -Ptb_bonded_tx_pacing.TXFIFO=1024 -Ptb_bonded_tx_pacing.POLICY=1 \
+            -Ptb_bonded_tx_pacing.RXLANE=1 -Ptb_bonded_tx_pacing.PREFETCH=1"
+          s6run() {
+            tag=$1; shift
+            iverilog -g2012 -Wall -s tb_bonded_tx_pacing $S6 "$@" -o /tmp/tb_tx_pacing_s6_$tag $F
+            vvp -n /tmp/tb_tx_pacing_s6_$tag | tee /tmp/tb_tx_pacing_s6_$tag.log
+            grep -q '^PASS' /tmp/tb_tx_pacing_s6_$tag.log
+            if grep -q '^ERROR' /tmp/tb_tx_pacing_s6_$tag.log; then exit 1; fi
+          }
+          P=-Ptb_bonded_tx_pacing
+          s6run 4k $P.BEATS=1024 $P.RUN_US=400 $P.MIN_MBPS=238.0 $P.MAX_MBPS=252.0
+          s6run 256 $P.BEATS=64 $P.MIN_MBPS=210.0 $P.MAX_MBPS=225.0
+          s6run 64 $P.BEATS=16 $P.MIN_MBPS=150.0 $P.MAX_MBPS=163.0
+          s6run mixed $P.MIXED=1 $P.RUN_US=600 $P.MIN_MBPS=190.0 $P.MAX_MBPS=215.0
+          s6run alt $P.MIXED=2 $P.RUN_US=600 $P.MIN_MBPS=185.0 $P.MAX_MBPS=210.0
+          # A receiving application that reads one 32-bit word in three
+          # cycles holds the sender at its rate.
+          s6run slow3 $P.BEATS=64 $P.RX_EVERY=3 $P.MIN_MBPS=128.0 $P.MAX_MBPS=138.0
+          s6run stop $P.BEATS=1024 $P.STOP_US=1000 $P.RUN_US=1000 $P.MIN_MBPS=238.0 $P.MAX_MBPS=290.0
+
       - name: Compile and run single-clock word FIFO regression
         run: |
           iverilog -g2012 -Wall -s tb_bonded_sync_word_fifo -o /tmp/tb_sync_word_fifo \
@@ -635,6 +690,17 @@ jobs:
           run_ring tb_bonded_gtp_lost_ready _word -Ptb_bonded_gtp_lost_ready.RXLANE=1
           run_ring tb_bonded_duplicate_remote_lane_id _word -Ptb_bonded_duplicate_remote_lane_id.RXLANE=1
           run_ring tb_bonded_asymmetric_lane_loss _word -Ptb_bonded_asymmetric_lane_loss.RXLANE=1
+          # Stage 6: the same with the lane encoders' prefetch (TX_LANE_PREFETCH=1).
+          run_ring tb_bonded_gtp_channel_pair _word_prefetch -Ptb_bonded_gtp_channel_pair.RXLANE=1 \
+            -Ptb_bonded_gtp_channel_pair.PREFETCH=1
+          run_ring tb_bonded_gtp_one_side_reset _4k_fifo_deficit_word_prefetch -Ptb_bonded_gtp_one_side_reset.BEATS=1024 \
+            -Ptb_bonded_gtp_one_side_reset.GAP_CYCLES=0 -Ptb_bonded_gtp_one_side_reset.TXFIFO=1024 \
+            -Ptb_bonded_gtp_one_side_reset.POLICY=1 -Ptb_bonded_gtp_one_side_reset.RXLANE=1 \
+            -Ptb_bonded_gtp_one_side_reset.PREFETCH=1
+          run_ring tb_bonded_gtp_lost_ready _word_prefetch -Ptb_bonded_gtp_lost_ready.RXLANE=1 \
+            -Ptb_bonded_gtp_lost_ready.PREFETCH=1
+          run_ring tb_bonded_two_lane_phy_word_node _2_word_prefetch -Ptb_bonded_two_lane_phy_word_node.SYMBOLS_PER_WORD=2 \
+            -Ptb_bonded_two_lane_phy_word_node.RXLANE=1 -Ptb_bonded_two_lane_phy_word_node.PREFETCH=1
 
       - name: Compile and run DATA pacing regression with the packet-ring store (RX_STORE_IMPL=1)
         run: |
@@ -711,6 +777,8 @@ jobs:
           run_recovery slot
           run_recovery ring -Ptb_bonded_lane_error_recovery.RXIMPL=1
           run_recovery word -Ptb_bonded_lane_error_recovery.RXIMPL=1 -Ptb_bonded_lane_error_recovery.RXLANE=1
+          run_recovery word_prefetch -Ptb_bonded_lane_error_recovery.RXIMPL=1 -Ptb_bonded_lane_error_recovery.RXLANE=1 \
+            -Ptb_bonded_lane_error_recovery.PREFETCH=1
 
       - name: Compile and run corrupted DATA frame regression (no corrupted byte delivered)
         run: |
@@ -752,9 +820,11 @@ jobs:
             -Ptb_bonded_rx_crc_abort.POSITIONS=2 -Ptb_bonded_rx_crc_abort.TARGET=0 & p4=$!
           run_crc word -Ptb_bonded_rx_crc_abort.RXIMPL=1 -Ptb_bonded_rx_crc_abort.RXLANE=1 \
             -Ptb_bonded_rx_crc_abort.FATAL=1 & p5=$!
+          run_crc word_prefetch -Ptb_bonded_rx_crc_abort.RXIMPL=1 -Ptb_bonded_rx_crc_abort.RXLANE=1 \
+            -Ptb_bonded_rx_crc_abort.FATAL=1 -Ptb_bonded_rx_crc_abort.PREFETCH=1 & p6=$!
           status=0
-          for p in $p1 $p2 $p3 $p4 $p5; do wait $p || status=1; done
-          for tag in ring_fatal ring_export slot ring_gap_timer word; do
+          for p in $p1 $p2 $p3 $p4 $p5 $p6; do wait $p || status=1; done
+          for tag in ring_fatal ring_export slot ring_gap_timer word word_prefetch; do
             echo "=== $tag"; cat /tmp/tb_rx_crc_abort_$tag.log
             grep -q '^PASS' /tmp/tb_rx_crc_abort_$tag.log || status=1
             if grep -q '^ERROR' /tmp/tb_rx_crc_abort_$tag.log; then status=1; fi

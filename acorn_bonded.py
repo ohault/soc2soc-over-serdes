@@ -56,11 +56,13 @@ class BondedAcornSoC(SoC2SoC):
         if tx_rate_percent == 0 and rx_store_impl != 1:
             raise ValueError("an unpaced sender (tx_rate_percent=0) needs the packet-ring receiver (rx_store_impl=1) on both peers")
         # PROFILE_ID names the receiver the sender relies on, and both peers
-        # must agree on it (HELLO check): 2 = unpaced sender and packet-ring
-        # receiver, so a peer whose receiver needs pacing refuses the session
-        # instead of overflowing; 1 otherwise.
+        # must agree on it (HELLO check), so a peer whose receiver is slower
+        # than the sender refuses the session instead of overflowing:
+        # 3 = unpaced sender whose lanes send a byte every cycle, stall-free
+        # lane parsers on the receiver; 2 = unpaced sender and packet-ring
+        # receiver (stage 2 to 5 builds); 1 = paced sender.
         unpaced = tx_rate_percent == 0
-        profile_id = 2 if unpaced else 1
+        profile_id = 3 if unpaced else 1
         if not (0 < session_id < (1 << 64)):
             raise ValueError("session_id must be a non-zero unsigned 64-bit value")
         if peer_id == expected_peer_id:
@@ -129,6 +131,9 @@ class BondedAcornSoC(SoC2SoC):
             # place of the elastic FIFO, framer and decoders, so that small
             # frames cost no receive cycles.
             rx_lane_impl=1 if unpaced else 0,
+            # Unpaced: no dead cycle per 32-bit beat in the lane encoders (the
+            # peer's lane parsers take a byte every cycle); PROFILE_ID 3.
+            tx_lane_prefetch=1 if unpaced else 0,
         )
 
         # Generate and verify fixed-size bidirectional DATA packets after
@@ -198,7 +203,7 @@ def main():
     parser.add_target_argument("--rx-fifo-depth", default=64, type=int, help="Per-lane PHY RX word FIFO depth (the GTP RX cannot be stalled: 16 overflows while a lane handles a CONTROL frame under traffic).")
     parser.add_target_argument("--tester-gap", default=0, type=int, help="Idle cycles after each test packet (0: back to back; the DATA pacing keeps the receiver from overflowing).")
     parser.add_target_argument("--tester-packet-bytes", default=64, type=int, help="Test packet size in bytes (multiple of 4, 4 to 4096), or 0 for mixed sizes from 4 to 4096 (see BondedPatternTester.MIXED_SIZES).")
-    parser.add_target_argument("--tx-rate-percent", default=None, type=int, help="DATA pacing in percent of one payload byte per sys cycle. Default: 0 (no pacing, PROFILE_ID 2) with the packet-ring receiver, 90 with the slot store (PROFILE_ID 1). Both peers must use the same setting.")
+    parser.add_target_argument("--tx-rate-percent", default=None, type=int, help="DATA pacing in percent of one payload byte per sys cycle. Default: 0 (no pacing, PROFILE_ID 3) with the packet-ring receiver, 90 with the slot store (PROFILE_ID 1). Both peers must use the same setting.")
     parser.add_target_argument("--rx-store-impl", default=1, type=int, choices=[0, 1], help="RX payload store: 1 (default) = packet ring per lane written as frames arrive, 0 = frame buffer per lane and slot store (see rtl/bonded_two_lane_rx.sv). The two interoperate.")
     parser.add_target_argument("--rx-fatal-store-errors", default=1, type=int, choices=[0, 1], help="1 (default): end the session on an RX packet or credit error; 0: only report it (see rtl/bonded_two_lane_node.sv).")
     for lane in (0, 1):

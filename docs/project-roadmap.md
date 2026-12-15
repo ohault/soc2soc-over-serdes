@@ -149,7 +149,16 @@ it does not establish vendor timing closure or hardware operation.
    direction in simulation (the sender's limit; other sizes unchanged), and
    removes the 16 KB elastic FIFO of each lane. On hardware: 136.5 MB/s at
    64 bytes per direction, other sizes unchanged, 200/200 one-sided resets.
-   Next: the encoder's dead cycle per 32-bit beat (stage 6).
+   Stage 6: the lane DATA encoder took each 32-bit beat only after sending
+   the previous one, one dead cycle per four payload bytes. A shadow beat
+   register (`TX_LANE_PREFETCH=1`, in_ready still a function of registered
+   state) sends payload one byte per cycle: 246 MB/s at 4 KB, 218 at 256
+   bytes, 157 at 64 bytes and 203 mixed per direction in simulation. The
+   sender then relies on the stall-free parsers, so the Acorn build uses
+   PROFILE_ID 3 and a stage 2 to 5 peer refuses the session. On hardware:
+   245.7 MB/s at 4 KB, 217.6 at 256 bytes, 216.0 mixed and 156.6 at 64
+   bytes per direction, 200/200 one-sided resets. Next: two payload bytes
+   per 16-bit PHY word (stage 7).
 4. Widen the entire datapath for full-rate operation: TX/RX wire framing and
    CRC, CONTROL/DATA arbitration, per-lane CDC, packet reorder/reassembly and
    the logical application RX interface. Add sustained-rate regressions for

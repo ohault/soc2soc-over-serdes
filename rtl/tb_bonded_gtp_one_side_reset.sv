@@ -16,6 +16,8 @@ module tb_bonded_gtp_one_side_reset #(parameter integer PHY_RX_FIFO_DEPTH=64,
                                     parameter integer RXIMPL=0,
     // RX lane front end of the nodes (RX_LANE_IMPL; 1 needs RXIMPL=1).
     parameter integer RXLANE=0,
+    // Lane DATA encoders without the dead cycle per beat (TX_LANE_PREFETCH).
+    parameter integer PREFETCH=0,
                                     // Packet size in 32-bit beats (16 = 64 bytes, up to 1024),
                                     // and TX_LANE_FIFO_BEATS and LANE_POLICY of both nodes.
                                     parameter integer BEATS=16,
@@ -80,7 +82,7 @@ module tb_bonded_gtp_one_side_reset #(parameter integer PHY_RX_FIFO_DEPTH=64,
     always @(posedge bond_b) if(b_rxv && b_rxe) rx_pkts_b=rx_pkts_b+1;
 
     bonded_two_lane_phy_word_node #(
-        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2),.PHY_DATA_BYTES_PER_WORD(1),
+        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.TX_LANE_PREFETCH(PREFETCH),.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2),.PHY_DATA_BYTES_PER_WORD(1),
         .PHY_RX_FIFO_DEPTH(PHY_RX_FIFO_DEPTH),.RX_PHY_STALLABLE(0),
         .LOCAL_PEER_ID(64'd1),.EXPECTED_PEER_ID(64'd2),.SESSION_ID(64'd1),.PROFILE_ID(16'd1),
         .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.PING_INTERVAL_CYCLES(32'd15000),
@@ -107,7 +109,7 @@ module tb_bonded_gtp_one_side_reset #(parameter integer PHY_RX_FIFO_DEPTH=64,
     );
 
     bonded_two_lane_phy_word_node #(
-        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2),.PHY_DATA_BYTES_PER_WORD(1),
+        .RX_STORE_IMPL(RXIMPL),.RX_LANE_IMPL(RXLANE),.TX_LANE_PREFETCH(PREFETCH),.DATA_WIDTH(32),.KEEP_WIDTH(4),.SYMBOLS_PER_WORD(2),.PHY_DATA_BYTES_PER_WORD(1),
         .PHY_RX_FIFO_DEPTH(PHY_RX_FIFO_DEPTH),.RX_PHY_STALLABLE(0),
         .LOCAL_PEER_ID(64'd2),.EXPECTED_PEER_ID(64'd1),.SESSION_ID(64'd1),.PROFILE_ID(16'd1),
         .MAX_PACKET_BYTES(4096),.MAX_PAYLOAD(16'd4096),.PING_INTERVAL_CYCLES(32'd15000),

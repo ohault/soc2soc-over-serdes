@@ -22,6 +22,9 @@ module bonded_two_lane_tx #(
     // lane FIFO and the encoder (0 = none). With room for a whole packet, the
     // scheduler hands a packet to one lane and moves on to the other while the
     // first is still sending it, so both lanes stay busy with large packets.
+    // 1: the lane DATA encoders send payload one byte per cycle, with no
+    // dead cycle per beat; the peer's receiver must take a byte every cycle.
+    parameter integer TX_LANE_PREFETCH = 0,
     parameter integer TX_LANE_FIFO_BEATS = 0,
     // Lane choice (see bonded_packet_tx): 0 = strict alternation, 1 = the
     // lane with fewer bytes dispatched, each packet counted as its length plus
@@ -244,7 +247,7 @@ module bonded_two_lane_tx #(
         .rd_clk(lane1_clk),.rd_rst_n(global_rst_n && lane1_rst_n && !lane1_session_reset_pulse),
         .rd_valid(ctrl1_rd_valid),.rd_ready(ctrl1_encoder_ready),.rd_data(ctrl1_fifo_out)
     );
-    bonded_lane_tx_mux #(.DATA_WIDTH(DATA_WIDTH),.KEEP_WIDTH(KEEP_WIDTH),.LANE_ID(LANE0_ID)) encoder0 (
+    bonded_lane_tx_mux #(.DATA_WIDTH(DATA_WIDTH),.KEEP_WIDTH(KEEP_WIDTH),.LANE_ID(LANE0_ID),.DATA_PREFETCH(TX_LANE_PREFETCH)) encoder0 (
         .clk(lane0_clk),.rst(!control_rst_n || !lane0_rst_n || lane0_session_reset_pulse),.data_rst(!bond_rst_n),.session_id(session_id),
         .ctrl_valid(ctrl0_rd_valid),.ctrl_ready(ctrl0_encoder_ready),
         .ctrl_body(ctrl0_fifo_out[207:0]),.ctrl_body_length(ctrl0_fifo_out[213:208]),
@@ -261,7 +264,7 @@ module bonded_two_lane_tx #(
         .data_frame_error(lane0_data_error),.control_frame_error(ctrl0_error),
         .arbiter_protocol_error(arb0_error)
     );
-    bonded_lane_tx_mux #(.DATA_WIDTH(DATA_WIDTH),.KEEP_WIDTH(KEEP_WIDTH),.LANE_ID(LANE1_ID)) encoder1 (
+    bonded_lane_tx_mux #(.DATA_WIDTH(DATA_WIDTH),.KEEP_WIDTH(KEEP_WIDTH),.LANE_ID(LANE1_ID),.DATA_PREFETCH(TX_LANE_PREFETCH)) encoder1 (
         .clk(lane1_clk),.rst(!control_rst_n || !lane1_rst_n || lane1_session_reset_pulse),.data_rst(!bond_rst_n),.session_id(session_id),
         .ctrl_valid(ctrl1_rd_valid),.ctrl_ready(ctrl1_encoder_ready),
         .ctrl_body(ctrl1_fifo_out[207:0]),.ctrl_body_length(ctrl1_fifo_out[213:208]),

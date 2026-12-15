@@ -2,10 +2,20 @@
 // Byte-serial v0 DATA frame encoder for one physical lane.
 // Network byte order for envelope fields; payload bytes are emitted in
 // little-endian order within each input beat (byte 0 first).
+//
+// PREFETCH=0: a beat is taken once the previous one is sent, so each beat
+// costs one cycle more than its bytes. PREFETCH=1: a shadow register takes
+// the next beat of the frame while the current one is sent (from the header
+// on), and it moves to the current register in the cycle the last byte of
+// the current beat goes out, so payload bytes leave one per cycle. in_ready
+// stays a function of registered state (shadow empty, the frame's last beat
+// not yet taken). The bytes sent are the same; only the dead cycles go, so a
+// receiver must take a byte every cycle (PROFILE_ID 3 on the Acorn).
 module bonded_wire_tx_lane #(
     parameter integer DATA_WIDTH = 32,
     parameter integer KEEP_WIDTH = DATA_WIDTH/8,
-    parameter integer LANE_ID = 0
+    parameter integer LANE_ID = 0,
+    parameter integer PREFETCH = 0
 ) (
     input wire clk,
     input wire rst,
@@ -49,6 +59,12 @@ module bonded_wire_tx_lane #(
     reg payload_loaded;
     reg [KEEP_WIDTH-1:0] payload_byte_index;
     reg [12:0] payload_bytes_seen;
+    // PREFETCH=1: shadow beat, and the frame's EOP beat has been taken.
+    reg [DATA_WIDTH-1:0] shadow_word;
+    reg [KEEP_WIDTH-1:0] shadow_keep;
+    reg shadow_eop;
+    reg shadow_loaded;
+    reg frame_in_done;
     localparam integer KEEP_COUNT_WIDTH = (KEEP_WIDTH < 1) ? 1 : $clog2(KEEP_WIDTH+1);
     function [KEEP_COUNT_WIDTH-1:0] keep_count(input [KEEP_WIDTH-1:0] keep);
         integer n;
@@ -119,8 +135,13 @@ module bonded_wire_tx_lane #(
         end
     endfunction
 
+    // The last byte of the current beat leaves in this cycle (not the EOP beat).
+    wire current_done = (state==ST_PAYLOAD) && payload_loaded && out_ready &&
+                        (payload_byte_index+1'b1 >= keep_count(payload_keep)) && !payload_eop;
+    wire frame_busy = (state==ST_HEADER) || (state==ST_PREFIX) || (state==ST_PAYLOAD);
     assign in_ready = !rst && (((state==ST_IDLE) && frame_start_enable) ||
-                      ((state==ST_PAYLOAD) && !payload_loaded));
+                      (PREFETCH==0 ? ((state==ST_PAYLOAD) && !payload_loaded)
+                                   : (frame_busy && !shadow_loaded && !frame_in_done)));
     assign out_valid = !rst && ((state==ST_HEADER) || (state==ST_PREFIX) ||
                        ((state==ST_PAYLOAD) && payload_loaded) ||
                        (state==ST_CRC));
@@ -179,6 +200,11 @@ module bonded_wire_tx_lane #(
             payload_loaded<=0;
             payload_byte_index<=0;
             payload_bytes_seen<=0;
+            shadow_word<=0;
+            shadow_keep<=0;
+            shadow_eop<=0;
+            shadow_loaded<=0;
+            frame_in_done<=0;
             next_frame_sequence<=0;
             frame_error<=0;
         end else begin
@@ -199,6 +225,8 @@ module bonded_wire_tx_lane #(
                     payload_loaded<=1'b1;
                     payload_byte_index<=0;
                     payload_bytes_seen<=keep_count(in_keep);
+                    shadow_loaded<=1'b0;
+                    frame_in_done<=in_eop;
                     if ((in_eop && keep_count(in_keep)!=in_packet_length) ||
                         (!in_eop && keep_count(in_keep)>=in_packet_length))
                         frame_error<=1'b1;
@@ -237,6 +265,12 @@ module bonded_wire_tx_lane #(
                             if(payload_eop) begin
                                 state<=ST_CRC;
                                 crc_index<=0;
+                            end else if(PREFETCH!=0 && shadow_loaded) begin
+                                payload_word<=shadow_word;
+                                payload_keep<=shadow_keep;
+                                payload_eop<=shadow_eop;
+                                payload_loaded<=1'b1;
+                                shadow_loaded<=1'b0;
                             end
                         end else payload_byte_index<=payload_byte_index+1'b1;
                     end
@@ -250,17 +284,28 @@ module bonded_wire_tx_lane #(
                 endcase
             end
 
-            if(state==ST_PAYLOAD && !payload_loaded && in_valid && in_ready) begin
+            if(state!=ST_IDLE && in_valid && in_ready) begin
                 if(in_sop || !keep_is_contiguous(in_keep) ||
                    (!in_eop && in_keep!={KEEP_WIDTH{1'b1}})) begin
                     frame_error<=1'b1;
                     state<=ST_IDLE;
+                    shadow_loaded<=1'b0;
                 end else begin
-                    payload_word<=in_data;
-                    payload_keep<=in_keep;
-                    payload_eop<=in_eop;
-                    payload_loaded<=1'b1;
-                    payload_byte_index<=0;
+                    if(PREFETCH==0 || (!payload_loaded && state==ST_PAYLOAD) || current_done) begin
+                        // Straight to the current register (empty, or emptied now).
+                        payload_word<=in_data;
+                        payload_keep<=in_keep;
+                        payload_eop<=in_eop;
+                        payload_loaded<=1'b1;
+                        payload_byte_index<=0;
+                    end else begin
+                        // The current beat is still being sent (or the header).
+                        shadow_word<=in_data;
+                        shadow_keep<=in_keep;
+                        shadow_eop<=in_eop;
+                        shadow_loaded<=1'b1;
+                    end
+                    frame_in_done<=in_eop;
                     payload_bytes_seen<=payload_bytes_seen+keep_count(in_keep);
                     if ((in_eop && payload_bytes_seen+keep_count(in_keep)!=packet_length) ||
                         (!in_eop && payload_bytes_seen+keep_count(in_keep)>=packet_length))
